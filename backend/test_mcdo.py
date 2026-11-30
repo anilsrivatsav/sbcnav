@@ -45,6 +45,22 @@ class McdoTests(unittest.TestCase):
         return grids
     def state(self):
         with self.sessions() as session:return api.find_run(session,'test').state
+
+    def test_run_history_keeps_latest_twenty_with_verification_metadata(self):
+        with self.sessions.begin() as session:
+            for number in range(1, 23):
+                timestamp = datetime(2026, 11, number, tzinfo=timezone.utc)
+                payload = {'plan': {'summary': {'new_invoices': number}}} if number == 22 else {}
+                session.add(McdoSyncRun(run_id=str(number), state='complete',
+                                        created_at=timestamp, updated_at=timestamp,
+                                        payload=payload, result={}))
+        history = api.runs()['data']
+        self.assertEqual([row['run_id'] for row in history], [str(n) for n in range(22, 2, -1)])
+        self.assertTrue(history[0]['evidence_verified'])
+        self.assertEqual(history[0]['summary'], {'new_invoices': 22})
+        self.assertFalse(history[1]['evidence_verified'])
+        self.assertEqual(history[1]['mode'], 'ireps')
+
     def test_sheet_import_preserves_the_last_verified_ireps_date(self):
         with self.sessions.begin() as session:
             session.add_all([

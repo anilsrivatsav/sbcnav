@@ -86,20 +86,31 @@ def bridge_config(row):
             'scan_mode': row.payload.get('scan_mode', 'full'),
             'full_contract_reconciliation': row.payload.get('scan_mode', 'full') == 'full'}
 
+
+def latest_completed_ireps(session):
+    # Order using small columns first. Filtering on payload in the main query
+    # would read every completed run's saved Sheets snapshots before sorting.
+    completed = session.execute(select(McdoSyncRun.run_id, McdoSyncRun.updated_at)
+                                .where(McdoSyncRun.state == 'complete')
+                                .order_by(McdoSyncRun.updated_at.desc())).all()
+    payload = McdoSyncRun.payload
+    for run_id, updated_at in completed:
+        end, mode, invoices = session.execute(select(
+            payload['end'].as_string(), payload['mode'].as_string(),
+            payload['plan']['summary']['new_invoices']
+        ).where(McdoSyncRun.run_id == run_id)).one()
+        if end and mode != 'sheets_to_oracle':
+            return {'through': end, 'verified_at': updated_at.isoformat(), 'new_invoices': invoices}
+    return None
+
+
 @router.get('')
 def mcdo(year: str | None=Query(None,pattern=r'^20\d{2}-\d{2}$')):
     with SessionLocal() as session:
         rows,source=read_ledger(session)
-        payload = McdoSyncRun.payload
         latest_report = session.scalar(select(McdoSyncRun.result).where(McdoSyncRun.state == 'complete')
                                        .order_by(McdoSyncRun.updated_at.desc()).limit(1))
-        completed = session.execute(select(McdoSyncRun.updated_at, payload['end'].as_string(),
-                payload['plan']['summary']['new_invoices'])
-            .where(McdoSyncRun.state == 'complete', payload['end'].as_string().is_not(None),
-                   payload['mode'].as_string().is_distinct_from('sheets_to_oracle'))
-            .order_by(McdoSyncRun.updated_at.desc()).limit(1)).first()
-        last_verified_check = {'through': completed[1], 'verified_at': completed[0].isoformat(),
-                               'new_invoices': completed[2]} if completed else None
+        last_verified_check = latest_completed_ireps(session)
     data=dashboard(rows,source,year)
     contracts = list_registry_contracts()
     counts = Counter(row['status'] for row in contracts if row['source']['system'] == 'e_auction')
@@ -121,10 +132,8 @@ def begin_run(options: BeginRun = Body(default=BeginRun())):
     # The last successful IREPS check covers contract discovery as well as receipts.
     # A seven-day overlap includes recently published/backdated awards; invoice IDs deduplicate.
     with SessionLocal() as session:
-        previous = session.scalar(select(McdoSyncRun).where(McdoSyncRun.state == 'complete',
-            McdoSyncRun.payload['mode'].as_string().is_distinct_from('sheets_to_oracle'))
-            .order_by(McdoSyncRun.updated_at.desc()).limit(1))
-        covered = day(previous.payload['end']) if previous and previous.payload.get('end') else latest - timedelta(days=90)
+        previous = latest_completed_ireps(session)
+        covered = day(previous['through']) if previous else latest - timedelta(days=90)
     since = min(covered, today()) - timedelta(days=7)
     row=McdoSyncRun(run_id=str(uuid4()),state='awaiting_ireps',payload={'before':before,'start':latest.strftime('%d/%m/%Y'),'end':today().strftime('%d/%m/%Y'),
         'scan_mode':options.scan_mode, 'contracts_since':since.strftime('%d/%m/%Y')},result={})
@@ -136,15 +145,26 @@ def begin_run(options: BeginRun = Body(default=BeginRun())):
 @router.get('/runs',dependencies=[Depends(administrator)])
 def runs():
     with SessionLocal() as session:
-        # History needs status metadata, never the full saved spreadsheet grids.
-        p=McdoSyncRun.payload
-        fields=[getattr(McdoSyncRun,name) for name in
-                ('run_id','state','created_at','updated_at','result','error')]
-        fields += [p['mode'].label('mode'), p['plan']['summary'].label('summary'),
-                   p['warnings'].label('warnings'), p['overdue'].label('overdue'),
-                   p['pause_requested'].label('pause_requested'),
-                   p['plan'].as_string().is_not(None).label('evidence_verified')]
-        rows=session.execute(select(*fields).order_by(McdoSyncRun.created_at.desc()).limit(20)).mappings()
+        if session.get_bind().dialect.name == 'postgresql':
+            # Awaiting runs contain input snapshots only. Read the compact
+            # history fields in a single JSON pass for other states.
+            rows = session.execute(text("""
+                WITH recent AS MATERIALIZED (
+                    SELECT run_id, state, created_at, updated_at, result, error, payload
+                    FROM mcdo_sync_runs ORDER BY created_at DESC, run_id DESC LIMIT 20
+                )
+                SELECT r.run_id, r.state, r.created_at, r.updated_at, r.result, r.error,
+                       m.mode, m.plan->'summary' AS summary, m.warnings, m.overdue,
+                       m.pause_requested, m.plan IS NOT NULL AS evidence_verified
+                FROM recent r
+                CROSS JOIN LATERAL json_to_record(
+                    CASE WHEN r.state = 'awaiting_ireps' THEN '{}'::json ELSE r.payload END
+                ) AS m(mode text, plan json, warnings json, overdue json, pause_requested boolean)
+                ORDER BY r.created_at DESC, r.run_id DESC
+            """)).mappings()
+        else:
+            rows = [public_run(row) for row in session.scalars(select(McdoSyncRun)
+                    .order_by(McdoSyncRun.created_at.desc(), McdoSyncRun.run_id.desc()).limit(20))]
         result=[]
         for row in rows:
             item=dict(row)
