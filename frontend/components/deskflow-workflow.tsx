@@ -1,17 +1,51 @@
 "use client";
 
+import {Check, RefreshCw} from "lucide-react";
+
 export type LibraryStatus={workbook_rows:number;auction_records:number;catalogues_saved:number;outcomes_pending?:number;outcomes_due?:number;coverage:{from_date:string;through:string|null;complete:boolean};proposals:Record<string,number>;policy_version:string};
 export type WorkflowAction="collect"|"history"|"sync-workbooks"|"save-reviewed"|"cancel";
 const dateText=(value:string)=>value.slice(0,10).split("-").reverse().join("-");
 const secondary="rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:opacity-50";
 
+export type DeskflowUpdate={stage:string;completed:string[];lot_count:number|null};
+const updateSteps = [
+  ["workbooks", "Read Excel history"], ["scheduled", "Read scheduled lots"],
+  ["history", "Refresh auction results"], ["contracts", "Check contracts"], ["excel", "Verify and save Excel"],
+];
+
+export function DeskflowUpdater({workflow, working, archiveBusy, queued, start}: {
+  workflow?: DeskflowUpdate; working:boolean; archiveBusy:boolean; queued:boolean; start:()=>void;
+}) {
+  return <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+    <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="flex min-w-0 items-center gap-3">
+        <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-emerald-700 text-white"><RefreshCw aria-hidden="true" size={19}/></span>
+        <div><h2 className="font-bold text-slate-900">Deskflow updater</h2>
+          <p className="mt-0.5 text-sm text-slate-600">Refresh IREPS lot details, outcomes and contracts, then check the Excel proposals.</p></div>
+      </div>
+      <button disabled={working||archiveBusy||queued} onClick={start} className="rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50">
+        {queued?"Waiting for updater…":archiveBusy?"Update in progress…":"Update Deskflow"}
+      </button>
+    </div>
+    {workflow&&<ol aria-label="Deskflow update stages" className="mt-4 grid gap-2 border-t border-slate-200 pt-4 sm:grid-cols-5">
+      {updateSteps.map(([key,label])=>{
+        const done=workflow.completed.includes(key);
+        const active=workflow.stage===key&&archiveBusy;
+        return <li key={key} aria-current={active?"step":undefined} className={`flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold ${done?"bg-emerald-50 text-emerald-800":active?"bg-blue-50 text-blue-900":"bg-slate-50 text-slate-600"}`}>
+          {done&&<Check aria-hidden="true" size={14}/>}<span>{label}{done&&<span className="sr-only">, completed</span>}</span>
+        </li>;
+      })}
+    </ol>}
+    {workflow?.lot_count!=null&&<p className="mt-3 text-sm text-slate-600">{workflow.lot_count} upcoming SBC lots pending reserve price were found.</p>}
+  </section>;
+}
+
 export function DeskflowWorkflow({library,working,collecting,archiveBusy,reviewed,command,updateDesktop,filter,setFilter}:{library?:LibraryStatus;working:boolean;collecting:boolean;archiveBusy:boolean;reviewed:number;command:(action:WorkflowAction)=>void;updateDesktop:()=>void;filter:string;setFilter:(value:string)=>void}){
   return <>
     <section className="rounded-lg border border-slate-200 bg-white p-4">
-      <h2 className="font-semibold">Collect, review, save</h2>
-      <p className="mt-1 text-sm text-slate-600">Update RP-pending lots, match verified history, review exceptions, then save the same proposal and justification to Excel and SBC NAV.</p>
+      <h2 className="font-semibold">Review and save</h2>
+      <p className="mt-1 text-sm text-slate-600">Save reviewed proposals and their justifications to Excel and SBC NAV.</p>
       <div className="mt-3 flex flex-wrap gap-2">
-        <button disabled={working||archiveBusy} onClick={()=>command("sync-workbooks")} className="rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">Update Deskflow</button>
         <button disabled={working||archiveBusy||!reviewed} onClick={()=>command("save-reviewed")} className="rounded-lg border border-emerald-700 px-3 py-2 text-sm font-medium text-emerald-800 disabled:opacity-50">Save reviewed proposals ({reviewed})</button>
         {collecting&&<button onClick={()=>command("cancel")} className={secondary}>Stop after saved progress</button>}
       </div>

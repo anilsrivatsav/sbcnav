@@ -27,7 +27,8 @@ class Store:
             data=json.loads(existing[0]) if existing else {}; data.update(lot)
             if existing:
                 old=json.loads(existing[0])
-                if any(k in lot and old.get(k)!=lot.get(k)for k in('description','rate_unit','category','trips_days','start','station','train')):
+                if (any(k in lot and old.get(k)!=lot.get(k) for k in ('description','rate_unit','category','trips_days','start','station','train'))
+                        or any(old.get(k) and k in lot and old[k]!=lot[k] for k in ('auction_start','source_catalogue_id'))):
                     row=c.execute("SELECT data FROM evidence WHERE lot_id=? AND kind='inputs' AND evidence_key='current'",(key,)).fetchone()
                     if row:
                         inputs=json.loads(row[0]);inputs['identity_verified']=False;c.execute("UPDATE evidence SET data=? WHERE lot_id=? AND kind='inputs' AND evidence_key='current'",(json.dumps(inputs),key));self.log(c,'identity_review_required',{'id':key})

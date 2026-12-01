@@ -55,6 +55,7 @@ class WorkbookPreview:
             shutil.copy2(self.staged,candidate);self.check_lock()
             if digest(self.path)!=self.original_hash:raise ValueError('Workbook changed during save. No update applied.')
             os.replace(candidate,self.path)
+            if digest(self.path)!=self.staged_hash:raise ValueError('Saved workbook differs from the verified preview. The backup is retained.')
         finally:
             if candidate.exists():candidate.unlink()
         return str(backup)

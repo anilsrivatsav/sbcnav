@@ -4,10 +4,24 @@ from pathlib import Path
 from unittest.mock import Mock
 from rp.standard_conditions import annual_fee
 from rp.store import Store
-from deskflow import Deskflow, IST, upcoming_schedule
+from deskflow import Deskflow, IST, pending_schedule_lots, upcoming_schedule
+
+COMMERCIAL_FIXTURE = Path('D:/ANIL/UK/Prk PnU - RP review 20-10-2026.xlsx')
 
 
 class AuctionScheduleTests(unittest.TestCase):
+    def test_pending_workflow_retains_rate_and_duration_from_scheduler(self):
+        pending = {'catalogue':'SBC-PRK-1020-26','lot':'LOT-1','source_catalogue_id':'ireps:1',
+                   'start':'27-11-26 13:00:00','category':'Parking','description':'Parking at HSRA',
+                   'status':'RP yet to be fixed','rate_unit':'Annual Licensing Fee','trips_days':'365 days'}
+        rows = [pending, {**pending, 'lot':'LOT-2','status':'Published'},
+                {**pending, 'lot':'LOT-3','catalogue':'MYS-PRK-1020-26','source_catalogue_id':'ireps:2'}]
+        schedule = upcoming_schedule(rows, datetime(2026, 11, 24, tzinfo=IST))
+        self.assertEqual(len(schedule), 2)
+        self.assertEqual(pending_schedule_lots(rows, schedule), [
+            {**pending, 'start':'2026-11-27','auction_start':'2026-11-27T13:00:00+05:30','status':'RP Pending'}
+        ])
+
     def test_only_upcoming_lots_and_distinct_source_catalogues(self):
         first = {
             'catalogue': 'SBC-PRK-1020-26', 'lot': 'PARKING-SBC-HSRA-MX-170-26-2',
@@ -47,6 +61,7 @@ class ReviewTests(unittest.TestCase):
         import threading
         self.d.lock=threading.RLock();self.d.thread=None;self.d.store=Store(Path(self.temp.name)/'test.sqlite')
         self.d.previews={};self.d.userdir=Path(self.temp.name)
+        self.d._workbook_digests={}
         self.key=self.d.store.save_lot({'catalogue':'C','lot':'L','start':'2026-11-01','status':'RP Pending','rate_unit':'Annual Licensing Fee'})
     def draft(self):
         d=self.d.detail(self.key)
@@ -73,7 +88,7 @@ class ReviewTests(unittest.TestCase):
         from rp.excel_io import _sheet_path,_strings,_text,Q
         import zipfile
         from lxml import etree as E
-        target=Path(self.temp.name)/'commercial.xlsx';shutil.copy2('D:/ANIL/UK/Prk PnU.xlsx',target)
+        target=Path(self.temp.name)/'commercial.xlsx';shutil.copy2(COMMERCIAL_FIXTURE,target)
         with zipfile.ZipFile(target) as z:
             ss=_strings(z);root=E.fromstring(z.read(_sheet_path(z,'Table1')))
             for row in root.find(Q('sheetData')):
@@ -108,7 +123,7 @@ class ReviewTests(unittest.TestCase):
     def test_excel_preview_and_commit_preserve_other_cells(self):
         import shutil,json
         from rp.review import cells,digest
-        target=Path(self.temp.name)/'commercial.xlsx';shutil.copy2('D:/ANIL/UK/Prk PnU.xlsx',target)
+        target=Path(self.temp.name)/'commercial.xlsx';shutil.copy2(COMMERCIAL_FIXTURE,target)
         (self.d.userdir/'workbooks.json').write_text(json.dumps({'commercial':str(target)}))
         draft=self.d.save(self.draft());before=digest(target);old=cells(target,'Table1')
         preview=self.d.excel('excel-preview',{'key':self.key,'revision':draft['revision']})
@@ -141,7 +156,7 @@ class ReviewTests(unittest.TestCase):
     def test_existing_user_row_changes_only_calculation_cells(self):
         import shutil,json
         from rp.review import cells
-        target=Path(self.temp.name)/'commercial.xlsx';shutil.copy2('D:/ANIL/UK/Prk PnU.xlsx',target)
+        target=Path(self.temp.name)/'commercial.xlsx';shutil.copy2(COMMERCIAL_FIXTURE,target)
         before=cells(target,'Table1')
         row=next(str(n) for n in range(6,1650) if before.get('L'+str(n)) and before.get('N'+str(n)) and before.get('G'+str(n))=='Annual Licensing Fee')
         self.key=self.d.store.save_lot({'catalogue':before['N'+row],'lot':before['L'+row],'start':'2026-12-01','status':'RP Pending','rate_unit':'Annual Licensing Fee'})

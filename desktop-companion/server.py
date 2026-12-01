@@ -120,6 +120,7 @@ class Controller:
                     'inventory_retry': True, 'adaptive_retry': True,
                     'scan_progress': self.scan_progress,
                     'incremental_updates': True,
+                    'deskflow_updater_workflow': True,
                     'installer_available': installer_path(STATE) is not None}
 
     def log(self, message):
@@ -514,6 +515,7 @@ class WorkbookArchiveSync:
                             raise RuntimeError('Save and close this workbook in Excel before two-way sync: '+path.name)
                     self.thread=threading.Thread(target=self.work,args=(force,update_local,reviewed_only),daemon=True)
                     deskflow.thread=self.thread
+                    deskflow.cancelled.clear()
             else:
                 self.thread = threading.Thread(target=self.work, args=(force,False), daemon=True)
             self.thread.start()
@@ -524,8 +526,14 @@ class WorkbookArchiveSync:
             if update_local or reviewed_only:
                 self.save(phase='collecting',message='Collecting IREPS lots and updating the selected Excel files before uploading the website copy.',error=None)
                 report=deskflow.write_workbooks(ready_only=True) if reviewed_only else deskflow.update_workbooks()
+                if not report and deskflow.state.get('phase') == 'stopped':
+                    self.save(phase='stopped',message='Deskflow update stopped. Saved evidence is retained.',error=None)
+                    return
                 if not report or deskflow.state.get('error'):
                     raise RuntimeError(deskflow.state.get('error') or 'Excel update did not complete. Website upload stopped.')
+                if report.get('no_lots'):
+                    self.save(phase='complete',message='No lots pending reserve price. The website listing has been refreshed.',error=None)
+                    return
                 self.save(writeback={'files':report['saved'],'calculated':report['calculated'],'pending':len(report['pending']),'at':report['at']})
                 if reviewed_only:
                     state=dict(deskflow.state);deskflow.import_baseline();deskflow.state.update(state)

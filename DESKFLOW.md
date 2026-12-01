@@ -3,7 +3,11 @@
 Open `/deskflow` directly. There is no navigation entry, and `?view=deskflow`
 does not open it. Screens and new review exports use proposed-value wording.
 On the configured Windows PC, open SBC NAV Updater and connect the digital token.
-Choose **Update local workbooks**, then sign in to IREPS if asked.
+Choose **Update Deskflow**, then sign in to IREPS if asked.
+Deskflow and the auction scheduler share the live catalogue reader. The
+scheduler publishes the upcoming list. Deskflow selects upcoming SBC lots
+that still need a reserve price and retains their catalogue ID, time, rate
+unit and duration for review. The two commands run independently.
 The shared desktop connection handles IREPS; no browser extension or operator key
 entry is needed in the web interface. MCDO and Deskflow serialize browser collection.
 

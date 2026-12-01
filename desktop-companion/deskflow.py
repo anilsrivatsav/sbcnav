@@ -51,6 +51,21 @@ def upcoming_schedule(rows, checked_at):
     return sorted(lots.values(), key=lambda lot: (lot['start'], lot['catalogue'], lot['source_id']))
 
 
+def pending_schedule_lots(rows, schedule):
+    starts = {(lot['source_id'], lot['lot']): lot['start'] for lot in schedule}
+    candidates = {}
+    for row in rows:
+        start = starts.get((row.get('source_catalogue_id'), row.get('lot')))
+        if not start or not re.fullmatch(r'RP\s*(?:Pending|yet to be fixed)', row.get('status', '').strip(), re.I):
+            continue
+        key = (row['catalogue'].upper(), row['lot'].upper())
+        record = {**row, 'start': start[:10], 'auction_start': start, 'status': 'RP Pending'}
+        if key in candidates and candidates[key] != record:
+            raise ValueError(f"Multiple IREPS records match {row['catalogue']}, lot {row['lot']}.")
+        candidates[key] = record
+    return sorted(candidates.values(), key=lambda lot: (lot['auction_start'], lot['catalogue'], lot['lot']))
+
+
 @contextmanager
 def reader_lifetime():
     """Close the collector's own tab while its browser driver is still alive."""
@@ -234,7 +249,8 @@ class Deskflow:
             if workbook and workbook.get('ambiguous'):workbook=None
             rows.append({'key':key,'asset':lot.get('description') or lot.get('asset') or lot.get('lot',''),
                          'lot':lot.get('lot',''),'category':lot.get('category',''),'subcategory':lot.get('subcategory',''),
-                         'date':lot.get('start',''),'station':lot.get('station',''),'train':lot.get('train',''),
+                         'date':lot.get('start',''),'start':lot.get('auction_start') or lot.get('start',''),
+                         'station':lot.get('station',''),'train':lot.get('train',''),
                          'catalogue':lot.get('catalogue',''),'details':lot.get('description',''),
                          'rate_unit':lot.get('rate_unit',''),'value':workbook['value'] if workbook else result.get('rp') if result.get('ready') else None,
                          'justification':(workbook['notes'] or short_justification(result,record['inputs'])) if workbook else short_justification(result,record['inputs']),
@@ -274,14 +290,35 @@ class Deskflow:
         return cached[1]
 
     def update_workbooks(self):
+        workflow = {'stage': 'workbooks', 'completed': [], 'lot_count': None}
+        self.state['workflow'] = workflow
+
+        def start_stage(stage):
+            self.state['workflow'] = {**self.state['workflow'], 'stage': stage}
+
+        def finish_stage(stage, **fields):
+            current = self.state['workflow']
+            self.state['workflow'] = {**current, **fields, 'completed': [*current['completed'], stage]}
+
+        def stopped():
+            if not self.cancelled.is_set():
+                return False
+            self.state.update(phase='stopped', message='Update stopped. Saved evidence and Excel backups are retained.', error=None)
+            return True
+
         try:
             while self.updater.snapshot()['busy']:
                 self.state.update(phase='waiting',message='Waiting for the earnings updater to finish…',error=None)
-                if self.cancelled.wait(1):raise ValueError('Update stopped.')
+                if self.cancelled.wait(1) and stopped():
+                    return
             self.import_baseline()
-            end=date.today().isoformat()
+            finish_stage('workbooks')
+            end=datetime.now(IST).date().isoformat()
             first=self.library().earliest_date()
-            for action in ('collect','history','contracts'):
+            for action, stage in (('collect','scheduled'), ('history','history'), ('contracts','contracts')):
+                if stopped():
+                    return
+                start_stage(stage)
                 start=first;history_base=None
                 if action=='history':start=self.library().history_plan(end)['from_date']
                 if action=='contracts':
@@ -289,9 +326,23 @@ class Deskflow:
                     if previous and previous[-1].get('complete') and previous[-1].get('from_date','9999')<=first:
                         start=max(first,(date.fromisoformat(previous[-1]['to_date'])-timedelta(days=30)).isoformat())
                 self.work(action,start,end,history_base)
+                if stopped():
+                    return
                 if self.state.get('error'):return
+                if action == 'collect':
+                    count = len(list(self.store.current_lots()))
+                    finish_stage(stage, lot_count=count)
+                    if not count:
+                        self.state.update(phase='complete',message='IREPS returned no lots pending reserve price. No Excel update is needed.',error=None)
+                        start_stage('done')
+                        return {'saved': [], 'calculated': 0, 'pending': [], 'at': datetime.now(IST).isoformat(), 'no_lots': True}
+                else:
+                    finish_stage(stage)
+            start_stage('excel')
             report=self.write_workbooks(ready_only=False)
             self.import_baseline()
+            finish_stage('excel')
+            start_stage('done')
             self.state.update(phase='needs_evidence' if report['pending'] else 'complete',message=f"Update saved. {len(report['pending'])} lots need evidence or proposal review.",error=None)
             return report
         except Exception as exc:
@@ -335,7 +386,11 @@ class Deskflow:
             if preserve_excel_value(existing,result,saved_digest,current_digests[group]) and not explicit_review:
                 result=Result(False,missing='Existing Excel value and working retained. Review the website proposal before replacing a manually saved workbook value.')
             if result.ready:
-                ready+=1;ready_keys.add(key);result.justification=short_justification(asdict(result),inputs)
+                result.justification=short_justification(asdict(result),inputs)
+                if not 0 < len(result.justification) <= 300:
+                    result=Result(False,missing='Review the IREPS justification. It must contain 1 to 300 characters.')
+            if result.ready:
+                ready+=1;ready_keys.add(key)
             else:
                 pending.append({'lot':lot['lot'],'reason':public_text(result.missing)})
                 if ready_only:continue
@@ -531,7 +586,7 @@ class Deskflow:
                 browser=self.engine.browser(pw,{'ireps_only':True},lambda message:self.state.update(message=message))
                 reader=self.reader(browser.contexts[0],lambda message:self.state.update(message=message),self.cancelled.is_set)
                 page=reader.page;owned_pages.append(page);page.bring_to_front();reader.login()
-                if action=='schedule-pdf' and not re.search(
+                if action in ('collect','schedule-pdf') and not re.search(
                     r'(?:Bangalore|Bengaluru)\s+Division\s*[-–]\s*Commercial',
                     page.locator('body').inner_text()[:2500],
                     re.I,
@@ -580,8 +635,9 @@ class Deskflow:
                 node, playwright_module = browser_reader_runtime()
                 job={'id':uuid.uuid4().hex,'action':{'collect':'scheduled','schedule-pdf':'scheduled','history':'closed','contracts':'contracts','workbook-history':'closed'}[action]}
                 if action!='collect':job.update(from_date=start,to_date=end)
-                if action=='schedule-pdf':
-                    job.update(all_scheduled=True, stable_ids=True, scheduled_only=True)
+                if action in ('collect','schedule-pdf'):
+                    job.update(all_scheduled=True, stable_ids=True, scheduled_only=True,
+                               from_date=datetime.now(IST).date().isoformat(), to_date='2099-12-31')
                 if action=='workbook-history':job['metadata_only']=True
                 if action=='history':
                     plan=self.library().history_plan(end)
@@ -633,17 +689,22 @@ class Deskflow:
                         self.process=None
                 if self.cancelled.is_set():raise ValueError('Collection stopped. Completed history catalogues are saved; resume to continue.' if library_scan else 'Collection cancelled. No partial results were imported.')
                 if code or rows is None:raise ValueError(failure or 'Collection stopped or timed out. Retry the scan; saved evidence is retained.')
-                if action=='schedule-pdf':
+                if action in ('collect','schedule-pdf'):
                     checked_at = datetime.now(IST)
                     schedule = upcoming_schedule(rows, checked_at)
-                    self.set_schedule_pdf(request_id, phase='ready', checked_at=checked_at.isoformat(timespec='seconds'), lots=schedule)
+                    pending = pending_schedule_lots(rows, schedule) if action=='collect' else []
+                    if action=='collect':
+                        ids=[self.store.save_lot(row) for row in pending]
+                        self.store.save_evidence('__workspace__','scheduled_snapshot',
+                            {'ids': ids, 'complete': True, 'count': len(pending),
+                             'collected_at': checked_at.isoformat(), 'scope': {'source': 'IREPS auction scheduler scan'}})
+                    if action=='collect':
+                        self.state.update(phase='complete', message=f'{len(pending)} of {len(schedule)} upcoming SBC lots are pending reserve price.', error=None)
+                        return
+                    self.set_schedule_pdf(request_id, phase='ready', checked_at=checked_at.isoformat(), lots=schedule)
                     self.state.update(phase='complete', message=f'IREPS schedule checked. {len(schedule)} upcoming SBC lots found.', error=None)
                     return
-                if action=='collect':
-                    for row in rows:row['start']=parse_day(row['start'])
-                    ids=[self.store.save_lot(row) for row in rows]
-                    self.store.save_evidence('__workspace__','scheduled_snapshot',{'ids':ids,'complete':True,'count':len(rows),'collected_at':datetime.now().isoformat(),'scope':{'source':'IREPS scheduled catalogues'}})
-                elif action=='workbook-history':
+                if action=='workbook-history':
                     valid=[];undated=[]
                     for row in rows:
                         try:valid.append({**row,'date':parse_day(row['date'])})

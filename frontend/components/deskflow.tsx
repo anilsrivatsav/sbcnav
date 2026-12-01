@@ -8,12 +8,12 @@ import {deskflowError, deskflowResponse} from "../lib/deskflow-errors";
 import {DeskflowAnalysis} from "./deskflow-analysis";
 import {DeskflowAuctionLots} from "./deskflow-auction-lots";
 import {type ReviewLot} from "./deskflow-review";
-import {DeskflowWorkflow,type LibraryStatus,type WorkflowAction} from "./deskflow-workflow";
+import {DeskflowUpdater,DeskflowWorkflow,type DeskflowUpdate,type LibraryStatus,type WorkflowAction} from "./deskflow-workflow";
 
 type History={outcome?:string;source?:string;date:string;status:string;status_date:string;lot:string;category:string;description:string;accepted_rate:string|number;rate_unit:string};
 type Verification={status:"verified"|"needs_review"|"blocked";revision:string;checks:{code:string;state:"pass"|"warn"|"fail";message:string}[]};
 type Lot=ReviewLot&{key:string;asset:string;lot:string;category:string;subcategory:string;date:string;station:string;train:string;catalogue:string;details:string;rate_unit:string;value:string|number|null;justification:string;calculation_notes?:string;rule:string;history:History[];verification?:Verification;auctionSchedule?:{date:string;scheduleId:string;catalogueId:string;status:string}};
-type Progress={busy:boolean;phase:string;message:string;error?:string};
+type Progress={busy:boolean;phase:string;message:string;error?:string;workflow?:DeskflowUpdate};
 type ArchiveSync={phase:string;message:string;error?:string;busy?:boolean;revision?:string;rows?:number;records?:number};
 type Overview={analysis_library?:{revision:string;encoding:string;data:string};collected_at:string|null;categories:string[];lots:Lot[];progress:Progress;desktop_connected?:boolean;archive_sync?:ArchiveSync;history_library?:LibraryStatus};
 type SoftwareUpdate={phase:string;message:string;error?:string;revision?:string|null};
@@ -34,6 +34,7 @@ export function Deskflow(){
   const [reviewFilter,setReviewFilter]=useState("all");
   useEffect(()=>{const timer=setTimeout(()=>setAssetSearch(assetQuery.trim()),300);return()=>clearTimeout(timer);},[assetQuery]);
   const [busy,setBusy]=useState(false);
+  const [queued,setQueued]=useState(false);
   const [error,setError]=useState("");
   const [overviewError,setOverviewError]=useState("");
   const [softwareError,setSoftwareError]=useState("");
@@ -43,7 +44,9 @@ export function Deskflow(){
     const response=await fetch(`${LOCAL}/overview`,{headers:{Authorization:`Bearer ${accessToken}`},cache:"no-store",signal:AbortSignal.timeout(18000)});
     if(response.status===401){sessionStorage.removeItem(TOKEN_KEY);setToken("");setOverview(null);setError("Session expired. Unlock Deskflow again.");throw Error("Session expired. Unlock Deskflow again.");}
     const data=await deskflowResponse<Overview>(response,"Lots could not be refreshed.");setOverview(data);setOverviewError("");
+    if(data.progress.busy||data.archive_sync?.busy)setQueued(false);
   },[]);
+  useEffect(()=>{if(!queued)return;const timer=setTimeout(()=>setQueued(false),25000);return()=>clearTimeout(timer);},[queued]);
   const fetchSoftwareUpdate=useCallback(async(accessToken:string)=>{
     const response=await fetch(`${LOCAL}/software-update`,{headers:{Authorization:`Bearer ${accessToken}`},cache:"no-store",signal:AbortSignal.timeout(8000)});
     setSoftwareUpdate(await deskflowResponse<SoftwareUpdate>(response,"Desktop update status could not be checked."));setSoftwareError("");
@@ -59,7 +62,9 @@ export function Deskflow(){
   }catch(e){setError(deskflowError(e,"Unable to unlock Deskflow."));}finally{setBusy(false);}}
   async function collect(action:WorkflowAction) {setBusy(true);setError("");try{
     const response=await fetch(`${LOCAL}/${action}`,{method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${token}`},body:"{}",signal:AbortSignal.timeout(10000)});
-    await deskflowResponse(response,"Command could not start.");await fetchOverview(token);
+    await deskflowResponse(response,"Command could not start.");
+    if(action==="sync-workbooks")setQueued(true);
+    await fetchOverview(token);
   }catch(e){setError(deskflowError(e,"Command could not start."));}finally{setBusy(false);}}
   async function updateDesktop(){setBusy(true);setError("");try{
     const response=await fetch(`${LOCAL}/software-update`,{method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${token}`},body:"{}",signal:AbortSignal.timeout(10000)});
@@ -71,6 +76,7 @@ export function Deskflow(){
     <div className="mx-auto max-w-6xl">
       <header className="mb-5 flex items-center justify-between gap-4"><div className="flex items-center gap-3"><Link href="/" aria-label="Back to SBCNAV" className="rounded-lg border border-slate-200 bg-white p-2"><ArrowLeft size={18}/></Link><h1 className="text-2xl font-bold">Deskflow</h1></div>{token&&<button onClick={()=>{sessionStorage.removeItem(TOKEN_KEY);setToken("");setOverview(null);}} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">Lock</button>}</header>
       {!token?<form onSubmit={unlock} className="mx-auto mt-16 max-w-sm rounded-xl border border-slate-200 bg-white p-6"><LockKeyhole className="mb-3 text-emerald-700" size={24}/><h2 className="text-lg font-semibold">Unlock Deskflow</h2><label htmlFor="deskflow-password" className="mt-5 block text-sm">Password</label><input id="deskflow-password" type="password" autoFocus required value={password} onChange={e=>setPassword(e.target.value)} className="mt-2 w-full rounded-lg border border-slate-300 px-3 py-2"/><button disabled={busy} className="mt-4 w-full rounded-lg bg-emerald-700 px-4 py-2 font-semibold text-white disabled:opacity-50">Unlock</button>{error&&<p role="alert" className="mt-3 text-sm text-red-700">{error}</p>}</form>:<div className="space-y-4">
+        <DeskflowUpdater workflow={overview?.progress.workflow} working={Boolean(working)} archiveBusy={Boolean(overview?.archive_sync?.busy)} queued={queued} start={()=>void collect("sync-workbooks")}/>
         <DeskflowAuctionLots token={token} onFindLot={lot=>{setAssetQuery(lot);setCategory("");setReviewFilter("all");assetSearchInput.current?.focus();}}/>
         <label className="block text-sm font-medium">Search asset, train, station or lot<input ref={assetSearchInput} type="search" value={assetQuery} onChange={e=>setAssetQuery(e.target.value)} placeholder="e.g. 17294, Yelahanka, parking" className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2"/></label>
         <details className="rounded-xl border border-slate-200 bg-white p-4"><summary className="cursor-pointer text-sm font-semibold text-slate-700">Refresh, sync and review tools</summary><div className="mt-4"><DeskflowWorkflow library={overview?.history_library} working={Boolean(working)} collecting={Boolean(overview?.progress.busy)} archiveBusy={Boolean(overview?.archive_sync?.busy)} reviewed={overview?.lots.filter(lot=>lot.proposal?.status==="reviewed").length||0} command={action=>void collect(action)} updateDesktop={()=>void updateDesktop()} filter={reviewFilter} setFilter={setReviewFilter}/></div></details>
