@@ -3,7 +3,6 @@ import base64
 import hashlib
 import hmac
 import json
-import logging
 import os
 import secrets
 import threading
@@ -11,23 +10,20 @@ import time
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from fastapi import APIRouter, BackgroundTasks, Body, Depends, Header, HTTPException, Query, Request
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query, Request
 from starlette.concurrency import run_in_threadpool
 from sqlalchemy import select
 
 from database import SessionLocal
-from auction_lot_review import list_lots, record_lots
+from auction_lot_review import _at, _identity, _schedule, _unique, list_lots, record_lots
 from mcdo.auth import administrator
-from models import AuctionScheduleLink, DeskflowRelay, DeskflowWorkbookArchive
+from models import DeskflowRelay, DeskflowWorkbookArchive
 from mcdo.eauction import _category, live_schedule, save_schedule, list_holidays, save_holidays, delete_holiday
-from mcdo.schedule_reconcile import reconcile_schedule
 from deskflow_archive import decrypt_archive, encrypt_archive, update_archive
 
 router = APIRouter(prefix='/api/deskflow', tags=['Deskflow'])
 _attempt_lock = threading.Lock()
 _attempts = []
-_schedule_lock = threading.Lock()
-_logger = logging.getLogger(__name__)
 
 
 def _secret():
@@ -60,19 +56,21 @@ def _row(session):
     return row
 
 
-def _with_schedule_verification(lot, link):
-    schedule = {'date': link.auction_date.isoformat(), 'status': link.status,
-                'scheduleId': link.schedule_id, 'catalogueId': link.catalogue_id} if link else None
+def _with_schedule_verification(lot, announced):
+    official = _schedule(announced) if announced else None
+    schedule = {'date': official['start'][:10], 'start': official['start'],
+                'status': 'scheduled', 'catalogueId': official['catalogue']} if official else None
     verification = lot.get('verification')
     if not verification:
         return {**lot, 'auctionSchedule': schedule}
     checks = list(verification.get('checks', []))
-    if not link:
-        checks.append({'code': 'auction_schedule', 'state': 'warn', 'message': 'Link this lot to an auction schedule before final review.'})
-    elif link.status != 'scheduled':
-        checks.append({'code': 'auction_schedule', 'state': 'fail', 'message': f'Auction schedule is {link.status}; review the proposed value before use.'})
-    elif lot.get('date', '')[:10] != schedule['date'] or _category(lot.get('category') or '') != _category(link.category or ''):
-        checks.append({'code': 'auction_schedule', 'state': 'fail', 'message': 'Scheduled auction date or category does not match the collected IREPS lot.'})
+    collected = _schedule(lot)
+    if not official:
+        checks.append({'code': 'auction_schedule', 'state': 'warn', 'message': 'This lot is absent from the latest verified IREPS schedule.'})
+    elif (not collected or collected['start'][:10] != schedule['date']
+          or collected['time_known'] and _at(collected['start']) != _at(official['start'])
+          or _category(collected['category']) != _category(official['category'])):
+        checks.append({'code': 'auction_schedule', 'state': 'fail', 'message': 'IREPS scheduling details changed. Refresh the collected lot before reviewing the proposal.'})
     else:
         checks.append({'code': 'auction_schedule', 'state': 'pass', 'message': f"Scheduled auction {schedule['date']} matches the collected lot."})
     status = 'blocked' if any(c['state'] == 'fail' for c in checks) else 'needs_review' if any(c['state'] == 'warn' for c in checks) else 'verified'
@@ -106,18 +104,12 @@ def overview():
         row = session.get(DeskflowRelay, 1)
         data = row.overview if row else {}
         connected = _desktop_connected(row)
-        links = session.scalars(select(AuctionScheduleLink)).all()
-        by_lot = {}
-        def updated(link):
-            value = link.updated_at or datetime.min.replace(tzinfo=timezone.utc)
-            return value.replace(tzinfo=value.tzinfo or timezone.utc).astimezone(timezone.utc)
-        for link in links:
-            if link.lot_key and (link.lot_key not in by_lot or updated(link) > updated(by_lot[link.lot_key])):
-                by_lot[link.lot_key] = link
+        published = _latest_ireps_schedule(data) or {}
+        current = _unique(published.get('lots') or [])
         result = {'collected_at': None, 'categories': [], 'lots': [], 'progress': {'busy': False, 'phase': 'waiting', 'message': 'Waiting for the Windows desktop companion.'}} | data
         result.pop('schedule_pdf_requests', None)
         result.pop('published_ireps_schedule', None)
-        result['lots'] = [_with_schedule_verification(lot, by_lot.get(lot.get('key'))) for lot in result['lots']]
+        result['lots'] = [_with_schedule_verification(lot, current.get(_identity(lot))) for lot in result['lots']]
         return {**result, 'desktop_connected': connected}
 
 
@@ -153,9 +145,7 @@ def auction_lots(month: str | None = Query(default=None, pattern=r'^\d{4}-(0[1-9
     with SessionLocal() as session:
         row = session.get(DeskflowRelay, 1)
         published = _latest_ireps_schedule(row.overview or {}) if row else None
-        result = list_lots(session, published, month, datetime.now(timezone.utc))
-        reconciliation = (row.overview or {}).get('schedule_reconciliation') if row else None
-        return {**result, 'schedule_reconciliation': reconciliation}
+        return list_lots(session, published, month, datetime.now(timezone.utc))
 
 
 @router.get('/schedule-pdf', dependencies=[Depends(_browser)])
@@ -262,7 +252,7 @@ def command(action: str, payload: dict = Body(...)):
 
 
 @router.post('/agent/sync', dependencies=[Depends(administrator)])
-def agent_sync(tasks: BackgroundTasks, payload: dict = Body(...)):
+def agent_sync(payload: dict = Body(...)):
     overview = payload.get('overview')
     update = payload.get('software_update')
     if not isinstance(overview, dict) or not isinstance(update, dict):
@@ -271,42 +261,13 @@ def agent_sync(tasks: BackgroundTasks, payload: dict = Body(...)):
         row = _row(session)
         published = _latest_ireps_schedule(row.overview or {}, overview)
         record_lots(session, published, overview, datetime.now(timezone.utc))
-        reconciliation = (row.overview or {}).get('schedule_reconciliation') or {}
-        row.overview = {**overview, 'published_ireps_schedule': published, 'schedule_reconciliation': reconciliation}
-        if published and reconciliation.get('checked_at') != published['checked_at'] and not _schedule_lock.locked():
-            retry_at = reconciliation.get('retry_after', 0)
-            if reconciliation.get('attempted') != published['checked_at'] or time.time() >= retry_at:
-                tasks.add_task(_reconcile_published_schedule, published)
+        row.overview = {**overview, 'published_ireps_schedule': published}
         row.software_update = update
         row.last_seen_at = datetime.now(timezone.utc)
         if payload.get('ack_command_id') == row.command_id and row.command_id:
             row.command_id = None
             row.command = {}
         return {'command_id': row.command_id, **row.command} if row.command_id else {'command_id': None}
-
-
-def _reconcile_published_schedule(snapshot):
-    if not _schedule_lock.acquire(blocking=False):
-        return
-    try:
-        with SessionLocal() as session:
-            row = session.get(DeskflowRelay, 1)
-            overview = row.overview or {}
-            if (overview.get('published_ireps_schedule') or {}).get('checked_at') != snapshot['checked_at']:
-                return
-            if (overview.get('schedule_reconciliation') or {}).get('checked_at') == snapshot['checked_at']:
-                return
-        try:
-            result = {'checked_at': snapshot['checked_at'], **reconcile_schedule(snapshot, datetime.now(timezone.utc))}
-        except Exception:
-            _logger.exception('Automatic auction schedule reconciliation failed')
-            result = {'attempted': snapshot['checked_at'], 'retry_after': time.time() + 120,
-                      'error': 'The schedule workbook could not reconcile. The updater will retry.'}
-        with SessionLocal.begin() as session:
-            row = _row(session)
-            row.overview = {**row.overview, 'schedule_reconciliation': result}
-    finally:
-        _schedule_lock.release()
 
 
 @router.post('/agent/workbook-archive', dependencies=[Depends(administrator)])

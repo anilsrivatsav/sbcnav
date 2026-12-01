@@ -12,7 +12,7 @@ import {DeskflowUpdater,DeskflowWorkflow,type DeskflowUpdate,type LibraryStatus,
 
 type History={outcome?:string;source?:string;date:string;status:string;status_date:string;lot:string;category:string;description:string;accepted_rate:string|number;rate_unit:string};
 type Verification={status:"verified"|"needs_review"|"blocked";revision:string;checks:{code:string;state:"pass"|"warn"|"fail";message:string}[]};
-type Lot=ReviewLot&{key:string;asset:string;lot:string;category:string;subcategory:string;date:string;station:string;train:string;catalogue:string;details:string;rate_unit:string;value:string|number|null;justification:string;calculation_notes?:string;rule:string;history:History[];verification?:Verification;auctionSchedule?:{date:string;scheduleId:string;catalogueId:string;status:string}};
+type Lot=ReviewLot&{key:string;asset:string;lot:string;category:string;subcategory:string;date:string;station:string;train:string;catalogue:string;details:string;rate_unit:string;value:string|number|null;justification:string;calculation_notes?:string;rule:string;history:History[];verification?:Verification;auctionSchedule?:{date:string;start:string;catalogueId:string;status:string}|null};
 type Progress={busy:boolean;phase:string;message:string;error?:string;workflow?:DeskflowUpdate};
 type ArchiveSync={phase:string;message:string;error?:string;busy?:boolean;revision?:string;rows?:number;records?:number};
 type Overview={analysis_library?:{revision:string;encoding:string;data:string};collected_at:string|null;categories:string[];lots:Lot[];progress:Progress;desktop_connected?:boolean;archive_sync?:ArchiveSync;history_library?:LibraryStatus};

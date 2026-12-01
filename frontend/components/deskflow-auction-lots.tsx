@@ -1,8 +1,8 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ChevronDown, ClipboardCheck, History } from 'lucide-react';
-import { type Booking, labelDate, labelTime, normalizeTime } from '../lib/eauction-scheduler';
+import { labelDate, labelTime } from '../lib/eauction-scheduler';
 import { deskflowError, deskflowResponse } from '../lib/deskflow-errors';
 import './deskflow-auction-lots.css';
 
@@ -20,9 +20,7 @@ type Schedule = { catalogue: string; lot: string; start: string; category: strin
 type Event = { at: string } & ({ kind: 'schedule'; data: Schedule } | { kind: 'review'; data: Review });
 type Status = 'ready' | 'pending' | 'reviewed' | 'saved';
 type Lot = Schedule & { current: boolean; status: Status; reasons: string[]; review: Review; events: Event[] };
-type Queue = { checked_at?: string; lots: Lot[]; schedule_reconciliation?: {
-  checked_at?: string; attempted?: string; updated?: number; attention?: string[]; error?: string; stale?: boolean;
-} };
+type Queue = { checked_at?: string; lots: Lot[] };
 type Filter = 'all' | 'ready' | 'reviewed' | 'exceptions';
 
 const statusLabels: Record<Status, string> = { ready: 'Ready for review', pending: 'Needs evidence', reviewed: 'Reviewed', saved: 'Workbook verified' };
@@ -33,30 +31,6 @@ const rupees = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'IN
 const monthInIST = () => new Date(Date.now() + 330 * 60000).toISOString().slice(0, 7);
 const formatStamp = (stamp: string) => indianTime.format(new Date(stamp));
 const scheduleTime = (lot: Schedule) => lot.time_known === false ? 'Time unavailable' : labelTime(lot.start.slice(11, 16)) + ' IST';
-
-function worksheetIssue(lot: Lot, bookings: Booking[] | null) {
-  const catalogueRows = (bookings ?? []).filter(row => row.catalogueId?.trim().toUpperCase() === lot.catalogue.trim().toUpperCase());
-  const active = catalogueRows.filter(row => row.status === 'scheduled');
-  const matches = lot.current && active.length ? active : catalogueRows;
-  if (!matches.length || lot.time_known === false) return '';
-  if (matches.length > 1) return `The schedule workbook has ${matches.length} rows for this catalogue.`;
-  const row = matches[0];
-  const expectedTime = lot.start.slice(11, 16);
-  const workbookTime = row.time ? normalizeTime(row.time) : null;
-  const day = lot.start.slice(0, 10);
-  if (row.date !== day || workbookTime !== expectedTime) {
-    return `IREPS shows ${labelDate(day)} at ${labelTime(expectedTime)} IST. The workbook shows ${labelDate(row.date)} at ${workbookTime ? labelTime(workbookTime) + ' IST' : 'no valid time'}.`;
-  }
-  const expectedTab = new Intl.DateTimeFormat('en-GB', { month: 'short', timeZone: 'UTC' }).format(new Date(day)) + ' ' + day.slice(2, 4);
-  if (row.sheetTab && row.sheetTab.toLowerCase() !== expectedTab.toLowerCase() &&
-      /^\p{L}+ \d{2}$/u.test(row.sheetTab)) {
-    const canonicalTab = row.sheetTab.replace(/^(\p{L}{3})\p{L}+/u, '$1');
-    if (canonicalTab.toLowerCase() !== expectedTab.toLowerCase())
-      return `The workbook lists this catalogue in ${row.sheetTab}. Its auction belongs in ${expectedTab}.`;
-  }
-  if (row.status !== 'scheduled') return `The workbook marks this auction ${row.status}.`;
-  return '';
-}
 
 function Money({ value }: { value: string | number }) {
   return <>{rupees.format(Number(value))}</>;
@@ -107,39 +81,11 @@ function ReviewDetails({ lot, onFindLot }: { lot: Lot; onFindLot: (lot: string) 
 }
 
 export function DeskflowAuctionLots({ token, onFindLot }: { token: string; onFindLot: (lot: string) => void }) {
-  const [bookings, setBookings] = useState<Booking[] | null>(null);
   const [view, setView] = useState<'upcoming' | 'history'>('upcoming');
   const [month, setMonth] = useState(monthInIST);
   const [filter, setFilter] = useState<Filter>('all');
   const [result, setResult] = useState<{ query: string; data?: Queue; error?: string }>();
   const query = view === 'history' ? `?month=${month}` : '';
-
-  useEffect(() => {
-    const controller = new AbortController();
-    let busy = false;
-    async function loadSchedule() {
-      if (document.hidden || busy) return;
-      busy = true;
-      try {
-        const response = await fetch('/api/deskflow/eauction', {
-          headers: { Authorization: `Bearer ${token}` }, cache: 'no-store',
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(18000)]),
-        });
-        const { data } = await deskflowResponse<{ data: Booking[] }>(response, 'Workbook schedule is unavailable.');
-        if (!controller.signal.aborted) setBookings(data);
-      } catch {
-        if (!controller.signal.aborted) setBookings(null);
-      } finally {
-        busy = false;
-      }
-    }
-    void loadSchedule();
-    const timer = window.setInterval(loadSchedule, 120000);
-    return () => {
-      controller.abort();
-      clearInterval(timer);
-    };
-  }, [token]);
 
   useEffect(() => {
     if (view === 'history' && !month) return;
@@ -178,14 +124,14 @@ export function DeskflowAuctionLots({ token, onFindLot }: { token: string; onFin
 
   const data = result?.query === query ? result.data : undefined;
   const error = result?.query === query ? result.error : undefined;
-  const lots = useMemo(() => (data?.lots ?? []).map(lot => ({ ...lot, conflict: worksheetIssue(lot, bookings) })), [data, bookings]);
-  const ready = lots.filter(lot => lot.status === 'ready' && !lot.conflict).length;
-  const exceptions = lots.filter(lot => lot.status === 'pending' || lot.conflict).length;
+  const lots = data?.lots ?? [];
+  const ready = lots.filter(lot => lot.status === 'ready').length;
+  const exceptions = lots.filter(lot => lot.status === 'pending').length;
   const reviewed = lots.length - ready - exceptions;
   const visible = lots.filter(lot => filter === 'all' || (filter === 'exceptions'
-    ? lot.status === 'pending' || lot.conflict
-    : filter === 'reviewed' ? ['reviewed', 'saved'].includes(lot.status) && !lot.conflict
-    : lot.status === filter && !lot.conflict));
+    ? lot.status === 'pending'
+    : filter === 'reviewed' ? ['reviewed', 'saved'].includes(lot.status)
+    : lot.status === filter));
   const next = view === 'upcoming' ? lots[0] : undefined;
 
   return <section className="auction-review" aria-labelledby="auction-review-heading">
@@ -202,18 +148,10 @@ export function DeskflowAuctionLots({ token, onFindLot }: { token: string; onFin
     <div className="auction-review-meta">
       {view === 'history' && <label>Auction month <input type="month" value={month} onChange={event => setMonth(event.target.value)} /></label>}
       {data?.checked_at && <span>IREPS schedule checked {formatStamp(data.checked_at)} IST</span>}
-      {bookings === null && <span>Workbook schedule comparison unavailable</span>}
-      {view === 'upcoming' && data?.schedule_reconciliation?.checked_at === data?.checked_at && data?.checked_at &&
-        !data.schedule_reconciliation?.stale && <span>{data.schedule_reconciliation?.attention?.length
-          ? `${data.schedule_reconciliation.attention.length} catalogue(s) need schedule review`
-          : 'Schedule workbook reconciled'}</span>}
-      {view === 'upcoming' && data?.schedule_reconciliation?.attempted === data?.checked_at &&
-        data?.schedule_reconciliation?.error && <span>{data.schedule_reconciliation.error}</span>}
     </div>
     {error && <p className="auction-review-notice" role="status">{error}{data && ' Showing the last loaded results.'}</p>}
     {!data && !error && <p className="auction-review-hint" role="status">{view === 'history' && !month ? 'Choose an auction month.' : 'Loading auction lots…'}</p>}
     {data && <>
-      <p className="auction-review-hint">Schedule conflicts concern the auction date or workbook row. Expand a lot marked Needs evidence to see which reserve-price checks are still open.</p>
       <div className="auction-review-filters" aria-label="Filter auction lots">
         {([
           ['all', lots.length, 'All lots'], ['ready', ready, 'Ready for review'],
@@ -226,13 +164,13 @@ export function DeskflowAuctionLots({ token, onFindLot }: { token: string; onFin
         <summary>
           <div className="auction-review-id"><strong>{lot.lot}</strong><small>{lot.catalogue} · {lot.category}</small></div>
           <span className="auction-review-date">{view === 'history' && !lot.current && <>Recorded · </>}{labelDate(lot.start.slice(0, 10))} · {scheduleTime(lot)}</span>
-          <span className={`auction-review-state ${lot.conflict ? 'conflict' : lot.status}`}>{lot.conflict ? 'Schedule conflict' : statusLabels[lot.status]}</span>
+          <span className={`auction-review-state ${lot.status}`}>{statusLabels[lot.status]}</span>
           <ChevronDown className="auction-review-chevron" size={16} aria-hidden/>
-          {(lot.conflict || lot.reasons[0]) && <span className="auction-review-reason">{lot.conflict || lot.reasons[0]}</span>}
+          {lot.reasons[0] && <span className="auction-review-reason">{lot.reasons[0]}</span>}
         </summary>
         {lot.description && <p className="auction-review-description">{lot.description}</p>}
-        {(lot.conflict || lot.reasons.length > 0) && <ul className="auction-review-reasons">
-          {lot.conflict && <li>{lot.conflict}</li>}{lot.reasons.map((reason, index) => <li key={index}>{reason}</li>)}
+        {lot.reasons.length > 0 && <ul className="auction-review-reasons">
+          {lot.reasons.map((reason, index) => <li key={index}>{reason}</li>)}
         </ul>}
         <ReviewDetails lot={lot} onFindLot={onFindLot}/>
       </details>)}</div> : <p className="auction-review-empty">{lots.length
