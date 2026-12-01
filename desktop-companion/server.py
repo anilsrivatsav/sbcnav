@@ -116,7 +116,8 @@ class Controller:
             return {**self.state, 'busy': bool(self.thread and self.thread.is_alive()),
                     'deskflow_busy': deskflow_busy,
                     'connected': True, 'version': '2.2.1', 'configured': (STATE / 'operator.key').exists(),
-                    'monthly_reports': True, 'inventory_retry': True, 'adaptive_retry': True,
+                    'monthly_reports': True, 'automatic_monthly_close': True,
+                    'inventory_retry': True, 'adaptive_retry': True,
                     'scan_progress': self.scan_progress,
                     'incremental_updates': True,
                     'installer_available': installer_path(STATE) is not None}
@@ -196,7 +197,21 @@ class Controller:
             message = 'Both Sheets and Oracle are verified.'
             if any(w.startswith('Full contract inventory deferred:') for w in run.get('warnings', [])):
                 message += ' Receipts and Master changes were applied. Full contract verification needs a retry.'
-            if report.get('status') == 'Ready to Download':
+            try:
+                from mcdo_close import finish_month
+                close_state = STATE / 'monthly-close.json'
+                evidence = read_state(STATE / (run['run_id'] + '.json'))
+                monthly = finish_month(request, run, read_state(close_state),
+                                       lambda state: write_state(close_state, state), evidence,
+                                       app.now().date()) if evidence else None
+            except Exception as exc:
+                self.log(f'Monthly MCDO needs attention: {exc}')
+                monthly = None
+            if monthly and monthly['ready']:
+                message += f" MCDO workbook for {monthly['period']} is ready to download."
+                if monthly['saved_locally']:
+                    message += ' The Excel is saved in All Files.'
+            elif report.get('status') == 'Ready to Download':
                 message += f" MCDO workbook for {report['period']} is ready to download."
             elif report:
                 message += f" MCDO workbook for {report['period']} needs attention. See Monthly MCDO for details."
@@ -277,6 +292,12 @@ class Controller:
                 reader.page.bring_to_front()
                 reader.login()
                 self.save(phase='collecting')
+                try:
+                    from mcdo_close import capture_monthly_assets
+                    if capture_monthly_assets(request, reader.context.request, app.now().date()):
+                        self.log('Saved the dated IREPS asset position for the monthly MCDO.')
+                except Exception as exc:
+                    self.log(f'Monthly IREPS asset check needs attention: {exc}')
                 evidence = read_state(evidence_path)
                 if not evidence and checked:
                     self.log('Using receipts already verified today. Starting a fresh contract inventory.')
