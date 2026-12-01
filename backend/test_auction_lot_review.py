@@ -53,6 +53,19 @@ class AuctionLotReviewTests(unittest.TestCase):
         self.assertEqual(stale['status'], 'pending')
         self.assertIn('Refresh', stale['reasons'][0])
 
+    def test_rp_queue_requires_explicit_portal_status_and_reuses_saved_review(self):
+        pending = {**LOT, 'ireps_status': 'RP yet to be fixed'}
+        published = self.sync([pending, {**LOT, 'lot': 'FIXED', 'ireps_status': 'Published'},
+                               {**LOT, 'lot': 'LEGACY'}], self.review())
+        with Session(self.engine) as session:
+            queue = list_lots(session, published, None, datetime.fromisoformat(CHECKED), rp_pending=True)
+        self.assertEqual(queue['unknown_status'], 1)
+        [lot] = queue['lots']
+        self.assertEqual(lot['lot'], LOT['lot'])
+        self.assertEqual(lot['status'], 'ready')
+        self.assertEqual(lot['reasons'], [])
+        self.assertEqual(lot['review']['proposal']['value'], '37786')
+
     def test_reschedule_holds_the_old_proposal_and_keeps_original_event(self):
         self.sync([LOT], self.review())
         moved = {**LOT, 'start': '2026-11-23T15:00:00+05:30'}

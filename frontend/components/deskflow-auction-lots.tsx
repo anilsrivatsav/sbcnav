@@ -19,8 +19,8 @@ type Review = {
 type Schedule = { catalogue: string; lot: string; start: string; category: string; description: string; time_known?: boolean };
 type Event = { at: string } & ({ kind: 'schedule'; data: Schedule } | { kind: 'review'; data: Review });
 type Status = 'ready' | 'pending' | 'reviewed' | 'saved';
-type Lot = Schedule & { current: boolean; status: Status; reasons: string[]; review: Review; events: Event[] };
-type Queue = { checked_at?: string; lots: Lot[] };
+type Lot = Schedule & { current: boolean; status: Status; reasons: string[]; review: Review; events: Event[]; ireps_status?: string };
+type Queue = { checked_at?: string; lots: Lot[]; unknown_status?: number };
 type Filter = 'all' | 'ready' | 'reviewed' | 'exceptions';
 
 const statusLabels: Record<Status, string> = { ready: 'Ready for review', pending: 'Needs evidence', reviewed: 'Reviewed', saved: 'Workbook verified' };
@@ -42,7 +42,13 @@ function ReviewDetails({ lot, onFindLot }: { lot: Lot; onFindLot: (lot: string) 
   const workbook = review.workbook;
   const workbookPath = workbook?.workbook || workbook?.file || workbook?.path;
   const source = review.basis?.benchmark_source || review.basis?.continuation?.source;
+  const contract = review.contract;
   return <div className="auction-review-details">
+    {review.collected_at && <p className="auction-review-hint">Saved evidence checked {formatStamp(review.collected_at)} IST</p>}
+    {contract?.source && <dl className="auction-review-facts">
+      <div><dt>Saved contract</dt><dd>{[contract.contract_id || contract.id, contract.status].filter(Boolean).join(' · ') || 'Contract evidence on file'}</dd></div>
+      <div><dt>Contract source</dt><dd>{contract.source}</dd></div>
+    </dl>}
     {proposal?.value != null && <dl className="auction-review-facts">
       <div><dt>Proposed RP</dt><dd><Money value={proposal.value}/> {review.rate_unit}</dd></div>
       {proposal.formula && <div><dt>Calculation</dt><dd>{proposal.formula}</dd></div>}
@@ -81,11 +87,11 @@ function ReviewDetails({ lot, onFindLot }: { lot: Lot; onFindLot: (lot: string) 
 }
 
 export function DeskflowAuctionLots({ token, onFindLot }: { token: string; onFindLot: (lot: string) => void }) {
-  const [view, setView] = useState<'upcoming' | 'history'>('upcoming');
+  const [view, setView] = useState<'rp' | 'upcoming' | 'history'>('rp');
   const [month, setMonth] = useState(monthInIST);
   const [filter, setFilter] = useState<Filter>('all');
   const [result, setResult] = useState<{ query: string; data?: Queue; error?: string }>();
-  const query = view === 'history' ? `?month=${month}` : '';
+  const query = view === 'history' ? `?month=${month}` : view === 'rp' ? '?rp_pending=true' : '';
 
   useEffect(() => {
     if (view === 'history' && !month) return;
@@ -124,7 +130,7 @@ export function DeskflowAuctionLots({ token, onFindLot }: { token: string; onFin
 
   const data = result?.query === query ? result.data : undefined;
   const error = result?.query === query ? result.error : undefined;
-  const lots = data?.lots ?? [];
+  const lots = (data?.lots ?? []).filter(lot => view !== 'rp' || /^RP\s*(?:pending|yet to be fixed)$/i.test(lot.ireps_status?.trim() ?? ''));
   const ready = lots.filter(lot => lot.status === 'ready').length;
   const exceptions = lots.filter(lot => lot.status === 'pending').length;
   const reviewed = lots.length - ready - exceptions;
@@ -132,16 +138,17 @@ export function DeskflowAuctionLots({ token, onFindLot }: { token: string; onFin
     ? lot.status === 'pending'
     : filter === 'reviewed' ? ['reviewed', 'saved'].includes(lot.status)
     : lot.status === filter));
-  const next = view === 'upcoming' ? lots[0] : undefined;
+  const next = view !== 'history' ? lots[0] : undefined;
 
   return <section className="auction-review" aria-labelledby="auction-review-heading">
     <div className="auction-review-header">
       <div>
-        <h2 id="auction-review-heading"><ClipboardCheck size={19} aria-hidden/> Auction lot review</h2>
+        <h2 id="auction-review-heading"><ClipboardCheck size={19} aria-hidden/> Auction lots</h2>
         {next && <p>Next auction · <strong>{formatStamp(next.start)} IST</strong></p>}
       </div>
       <div className="auction-review-view" aria-label="Auction lot view">
-        <button type="button" className="auction-review-button" aria-pressed={view === 'upcoming'} onClick={() => { setView('upcoming'); setFilter('all'); }}>Upcoming</button>
+        <button type="button" className="auction-review-button" aria-pressed={view === 'rp'} onClick={() => { setView('rp'); setFilter('all'); }}>RP work queue</button>
+        <button type="button" className="auction-review-button" aria-pressed={view === 'upcoming'} onClick={() => { setView('upcoming'); setFilter('all'); }}>Full schedule</button>
         <button type="button" className="auction-review-button" aria-pressed={view === 'history'} onClick={() => { setView('history'); setFilter('all'); }}><History size={14} aria-hidden/> History</button>
       </div>
     </div>
@@ -150,32 +157,34 @@ export function DeskflowAuctionLots({ token, onFindLot }: { token: string; onFin
       {data?.checked_at && <span>IREPS schedule checked {formatStamp(data.checked_at)} IST</span>}
     </div>
     {error && <p className="auction-review-notice" role="status">{error}{data && ' Showing the last loaded results.'}</p>}
+    {view === 'rp' && !!data?.unknown_status && <p className="auction-review-notice" role="status">IREPS RP status is unavailable for {data.unknown_status} scheduled lots. Run the auction scheduler update to check their status.</p>}
     {!data && !error && <p className="auction-review-hint" role="status">{view === 'history' && !month ? 'Choose an auction month.' : 'Loading auction lots…'}</p>}
     {data && <>
-      <div className="auction-review-filters" aria-label="Filter auction lots">
+      {view !== 'upcoming' && <div className="auction-review-filters" aria-label="Filter auction lots">
         {([
           ['all', lots.length, 'All lots'], ['ready', ready, 'Ready for review'],
           ['exceptions', exceptions, 'Need attention'], ['reviewed', reviewed, 'Reviewed'],
         ] as const).map(([value, count, label]) => <button type="button" key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}>
           <strong>{count}</strong><span>{label}</span>
         </button>)}
-      </div>
+      </div>}
       {visible.length ? <div className="auction-review-list">{visible.map(lot => <details className="auction-review-lot" key={`${lot.catalogue}|${lot.lot}`}>
         <summary>
           <div className="auction-review-id"><strong>{lot.lot}</strong><small>{lot.catalogue} · {lot.category}</small></div>
           <span className="auction-review-date">{view === 'history' && !lot.current && <>Recorded · </>}{labelDate(lot.start.slice(0, 10))} · {scheduleTime(lot)}</span>
-          <span className={`auction-review-state ${lot.status}`}>{statusLabels[lot.status]}</span>
+          <span className={`auction-review-state ${view === 'upcoming' ? '' : lot.status}`}>{view === 'upcoming' ? (lot.ireps_status || 'IREPS status unavailable') : statusLabels[lot.status]}</span>
           <ChevronDown className="auction-review-chevron" size={16} aria-hidden/>
-          {lot.reasons[0] && <span className="auction-review-reason">{lot.reasons[0]}</span>}
+          {view !== 'upcoming' && lot.reasons[0] && <span className="auction-review-reason">{lot.reasons[0]}</span>}
         </summary>
         {lot.description && <p className="auction-review-description">{lot.description}</p>}
-        {lot.reasons.length > 0 && <ul className="auction-review-reasons">
+        {view !== 'upcoming' && lot.reasons.length > 0 && <ul className="auction-review-reasons" aria-label="Evidence still needed">
           {lot.reasons.map((reason, index) => <li key={index}>{reason}</li>)}
         </ul>}
         <ReviewDetails lot={lot} onFindLot={onFindLot}/>
       </details>)}</div> : <p className="auction-review-empty">{lots.length
         ? 'No lots match this filter.'
         : view === 'history' ? 'No lot history has been recorded for this month.'
+        : view === 'rp' && data.checked_at ? 'No upcoming lots confirmed as RP pending in this IREPS check.'
         : data.checked_at ? 'No upcoming SBC lots in the latest IREPS schedule.' : 'Update from IREPS to load the next auction.'}</p>}
     </>}
   </section>;

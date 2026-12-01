@@ -44,7 +44,7 @@ def upcoming_schedule(rows, checked_at):
             raise ValueError(f'IREPS returned conflicting dates or names for {catalogue}. Run the check again.')
         key = source_id, row['lot']
         lot = {field: row[field] for field in ('catalogue', 'lot', 'category', 'description')}
-        lot.update(source_id=source_id, start=start.isoformat())
+        lot.update(source_id=source_id, start=start.isoformat(), ireps_status=row.get('status', '').strip())
         if key in lots and lots[key] != lot:
             raise ValueError(f'IREPS returned conflicting entries for {catalogue}, lot {row["lot"]}. Run the check again.')
         lots[key] = lot
@@ -692,12 +692,11 @@ class Deskflow:
                 if action in ('collect','schedule-pdf'):
                     checked_at = datetime.now(IST)
                     schedule = upcoming_schedule(rows, checked_at)
-                    pending = pending_schedule_lots(rows, schedule) if action=='collect' else []
-                    if action=='collect':
-                        ids=[self.store.save_lot(row) for row in pending]
-                        self.store.save_evidence('__workspace__','scheduled_snapshot',
-                            {'ids': ids, 'complete': True, 'count': len(pending),
-                             'collected_at': checked_at.isoformat(), 'scope': {'source': 'IREPS auction scheduler scan'}})
+                    pending = pending_schedule_lots(rows, schedule)
+                    ids=[self.store.save_lot(row) for row in pending]
+                    self.store.save_evidence('__workspace__','scheduled_snapshot',
+                        {'ids': ids, 'complete': True, 'count': len(pending),
+                         'collected_at': checked_at.isoformat(), 'scope': {'source': 'IREPS auction scheduler scan'}})
                     if action=='collect':
                         self.state.update(phase='complete', message=f'{len(pending)} of {len(schedule)} upcoming SBC lots are pending reserve price.', error=None)
                         return

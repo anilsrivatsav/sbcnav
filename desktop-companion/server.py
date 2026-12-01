@@ -121,6 +121,7 @@ class Controller:
                     'scan_progress': self.scan_progress,
                     'incremental_updates': True,
                     'deskflow_updater_workflow': True,
+                    'ireps_rp_queue': True,
                     'installer_available': installer_path(STATE) is not None}
 
     def log(self, message):

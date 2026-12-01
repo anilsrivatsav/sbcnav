@@ -139,13 +139,14 @@ def _latest_ireps_schedule(*overviews):
 
 
 @router.get('/auction-lots', dependencies=[Depends(_browser)])
-def auction_lots(month: str | None = Query(default=None, pattern=r'^\d{4}-(0[1-9]|1[0-2])$')):
+def auction_lots(month: str | None = Query(default=None, pattern=r'^\d{4}-(0[1-9]|1[0-2])$'),
+                 rp_pending: bool = Query(default=False)):
     if month and not 1 <= int(month[:4]) <= 9998:
         raise HTTPException(422, 'Choose a valid auction month.')
     with SessionLocal() as session:
         row = session.get(DeskflowRelay, 1)
         published = _latest_ireps_schedule(row.overview or {}) if row else None
-        return list_lots(session, published, month, datetime.now(timezone.utc))
+        return list_lots(session, published, month, datetime.now(timezone.utc), rp_pending=rp_pending)
 
 
 @router.get('/schedule-pdf', dependencies=[Depends(_browser)])

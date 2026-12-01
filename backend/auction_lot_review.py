@@ -2,6 +2,7 @@
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from itertools import islice
+import re
 
 from sqlalchemy import select, tuple_
 
@@ -162,13 +163,15 @@ def _review_content(review):
 
 def review_status(review, auction_at, as_of, archived=False):
     if not review:
-        return 'pending', ['Collect this lot in Deskflow to load its RP evidence.']
+        return 'pending', ['Deskflow has no saved review for this exact catalogue and lot at the current IREPS time. Refresh the lot to check saved history and workbook evidence.']
     checks = review.get('checks') or []
     relevant = [check for check in checks if check.get('code') != 'local_workbook']
-    reasons = [check.get('message') or 'A Deskflow evidence check needs review.'
-               for check in relevant if check.get('state') != 'pass']
+    priority = ('identity', 'contract', 'bid', 'conditions', 'pricing_basis')
+    open_checks = [check for check in relevant if check.get('state') != 'pass']
+    open_checks.sort(key=lambda check: not any(part in check.get('code', '') for part in priority))
+    reasons = [check.get('message') or 'A Deskflow evidence check needs review.' for check in open_checks]
     if not archived and _at(review['collected_at']).date() < min(as_of.date(), auction_at.date()):
-        reasons.insert(0, 'Refresh the scheduled lot and RP evidence in Deskflow for today.')
+        reasons.append('Refresh the scheduled lot and RP evidence in Deskflow for today.')
     required = {'scheduled_collection', 'history_coverage', 'calculation', 'pricing_basis', 'justification'}
     if required - {check.get('code') for check in relevant}:
         reasons.append('Run the Deskflow evidence and calculation checks.')
@@ -179,10 +182,16 @@ def review_status(review, auction_at, as_of, archived=False):
     except InvalidOperation:
         valid_amount = False
     remark = proposal.get('justification')
-    if not valid_amount or not isinstance(remark, str) or not 0 < len(remark.strip()) <= 300 or not review.get('rate_unit'):
-        reasons.append('A positive RP, rate unit and a justification of 1–300 characters are required.')
+    if not review.get('rate_unit'):
+        reasons.append('The IREPS rate unit is missing.')
+    if not valid_amount and not any(check.get('code') == 'calculation' for check in open_checks):
+        reasons.append('A verified positive RP calculation is missing.')
+    if isinstance(remark, str) and len(remark) > 300:
+        reasons.append('The IREPS justification exceeds 300 characters.')
+    elif not (isinstance(remark, str) and remark.strip()) and not any(check.get('code') == 'justification' for check in open_checks):
+        reasons.append('The IREPS justification is missing.')
     if reasons:
-        return 'pending', reasons
+        return 'pending', list(dict.fromkeys(reasons))
     status = proposal.get('status')
     if status in ('ready_for_review', 'reviewed', 'saved'):
         if status == 'saved' and not any(c.get('code') == 'local_workbook' and c.get('state') == 'pass' for c in checks):
@@ -191,7 +200,7 @@ def review_status(review, auction_at, as_of, archived=False):
     return 'pending', ['Resolve outstanding evidence in Deskflow.']
 
 
-def list_lots(session, published, month, now):
+def list_lots(session, published, month, now, rp_pending=False):
     published = published or {}
     now = now.astimezone(IST)
     current = _unique(published.get('lots') or [])
@@ -205,6 +214,7 @@ def list_lots(session, published, month, now):
     else:
         records = list(_rows(session, current))
     lots = []
+    unknown_status = 0
     for row in records:
         auction_at = _at(row.schedule['start'])
         published_lot = current.get((row.catalogue, row.lot))
@@ -212,13 +222,19 @@ def list_lots(session, published, month, now):
         is_current = bool(published_schedule and _at(published_schedule['start']) == auction_at and auction_at > now)
         if not month and not is_current:
             continue
+        ireps_status = (published_lot or {}).get('ireps_status') or ''
+        if rp_pending:
+            if not ireps_status:
+                unknown_status += 1
+            if not re.fullmatch(r'RP\s*(?:pending|yet to be fixed)', ireps_status.strip(), re.I):
+                continue
         status, reasons = review_status(row.review, auction_at, now, archived=auction_at <= now)
         if auction_at > now and not is_current:
             status = 'pending'
             reasons = ['This lot is absent from the latest published IREPS schedule.', *reasons]
         lots.append({
             **row.schedule, 'current': is_current, 'status': status, 'reasons': reasons,
-            'review': row.review, 'events': row.events,
+            'review': row.review, 'events': row.events, 'ireps_status': ireps_status,
         })
     lots.sort(key=lambda item: (item['start'], item['catalogue'], item['lot']))
-    return {'checked_at': published.get('checked_at'), 'lots': lots}
+    return {'checked_at': published.get('checked_at'), 'lots': lots, 'unknown_status': unknown_status}
