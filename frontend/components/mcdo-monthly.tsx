@@ -87,7 +87,18 @@ export function McdoMonthly({refreshKey=""}:{refreshKey?:string}){
       await loadReport();await loadOverview();setMessage("Month completed. Its Excel report is saved and ready to download.");
     }catch(e){setError(e instanceof Error?e.message:"Month could not complete.");}finally{setBusy(false);}
   }
-  async function reportCommand(action:"draft"|"complete",payload:unknown){
+  async function importAssets(file:File){
+    setBusy(true);setError("");setMessage("");
+    try {
+      if(file.size>8000)throw new Error("Use the small, nine-row MCDO asset template.");
+      const imported:Pick<Configuration,"assets"|"assets_verified"|"asset_position_date"|"asset_source">=
+        await reportCommand("asset-import",{filename:file.name,csv_text:await file.text()});
+      setConfig(old=>({...old,...imported}));setDirty(true);
+      setMessage("Asset counts loaded. Compare them with the dated IREPS reports, add the report reference, then save.");
+    }catch(e){setError(e instanceof Error?e.message:"Asset counts could not be imported.");}
+    finally{setBusy(false);}
+  }
+  async function reportCommand(action:"draft"|"complete"|"asset-import",payload:unknown){
     if(!desktopAuth)return fetchJson(`${window.location.origin}${api}/${period}/${action}`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
     const response=await fetch("http://127.0.0.1:48722/monthly-report",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({period,action,payload}),signal:AbortSignal.timeout(120000)});
     const data=await response.json();if(!response.ok)throw new Error(data.error||"The monthly report could not save. Reload to check saved progress.");return data;
@@ -141,6 +152,14 @@ export function McdoMonthly({refreshKey=""}:{refreshKey?:string}){
           <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={config.earnings_complete} onChange={e=>change("earnings_complete",e.target.checked)}/>All earnings from 1 April through this month are collected and reconciled, including any months with no earnings.</label>
           <div className="grid gap-3 sm:grid-cols-2"><label className="grid gap-1 text-xs font-bold">Earnings verified through<input type="date" className={input} value={config.earnings_checked_through||""} onChange={e=>change("earnings_checked_through",e.target.value||null)}/></label><label className="grid gap-1 text-xs font-bold">Reconciliation reference / remarks<input className={input} value={config.earnings_note} onChange={e=>change("earnings_note",e.target.value)}/></label></div>
           <p className="text-sm">Use IREPS <strong>Asset Utilization Report</strong> and <strong>Asset Utilization Count and Value Report</strong> for SBC. Record the report date and retain its reference. For a previous month, use its dated report or saved snapshot.</p>
+          <div className="flex flex-wrap items-center gap-3">
+            <a className="text-sm font-semibold underline" href={`${api}/${period}/asset-template`}>Download asset CSV template</a>
+            <label className="grid gap-1 text-xs font-bold">Import month-end IREPS asset counts
+              <input type="file" accept=".csv,text/csv" className={input} disabled={busy} onChange={e=>{
+                const file=e.currentTarget.files?.[0];e.currentTarget.value="";if(file)void importAssets(file);
+              }}/>
+            </label>
+          </div>
           <a href="https://www.ireps.gov.in/epsn/home/showHome.do" target="_blank" rel="noreferrer" className="text-sm font-bold text-accentStrong underline">Open IREPS · E-Reports</a>
           <div className="grid gap-3 sm:grid-cols-2"><label className="grid gap-1 text-xs font-bold">Asset report position date<input type="date" className={input} value={config.asset_position_date||""} onChange={e=>change("asset_position_date",e.target.value||null)}/></label><label className="grid gap-1 text-xs font-bold">IREPS report / historical snapshot reference<input className={input} value={config.asset_source} onChange={e=>change("asset_source",e.target.value)}/></label></div>
           <div className="overflow-x-auto"><table className="w-full text-left text-sm"><caption className="mb-2 text-left text-xs text-muted">Enter all nine categories. Empty counts remain missing; zero must be entered explicitly.</caption><thead><tr>{["Asset category","Registered","Leased","New this month","Idle"].map(h=><th key={h} className="p-2">{h}</th>)}</tr></thead><tbody>{report.asset_categories.map(category=><tr key={category} className="border-t border-line"><th className="p-2 font-medium">{category}</th>{(["registered","leased","newly_created"] as const).map(field=><td className="p-2" key={field}><input aria-label={`${category} ${field}`} type="number" min="0" step="1" className={`${input} min-w-20`} value={config.assets[category]?.[field]??""} onChange={e=>change("assets",{...config.assets,[category]:{registered:"",leased:"",newly_created:"",...config.assets[category],[field]:e.target.value}})}/></td>)}<td className="p-2">{config.assets[category]?.registered!==undefined&&config.assets[category]?.registered!==""&&config.assets[category]?.leased!==undefined&&config.assets[category]?.leased!==""?Number(config.assets[category].registered)-Number(config.assets[category].leased):"—"}</td></tr>)}</tbody></table></div>

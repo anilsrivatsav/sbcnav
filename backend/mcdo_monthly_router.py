@@ -1,5 +1,7 @@
 """Monthly MCDO completion, immutable history and Excel downloads."""
+import csv
 from datetime import datetime
+from io import StringIO
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -13,6 +15,7 @@ from database import SessionLocal
 from models import McdoMonthlyPeriod, McdoMonthlyVersion, utcnow
 from publicity_earnings import read_ledger
 from mcdo.auth import administrator
+from mcdo.asset_reports import ASSET_COLUMNS, read_asset_counts
 from mcdo.monthly import ASSETS, MonthlyConfiguration, calculate, export_workbook, filename, period_dates
 from mcdo.reference import parse_reference
 
@@ -88,6 +91,32 @@ class SaveDraft(BaseModel):
     model_config = ConfigDict(extra='forbid')
     expected_revision: int = Field(ge=0)
     configuration: MonthlyConfiguration
+
+
+class AssetImport(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    filename: str = Field(min_length=1, max_length=160)
+    csv_text: str = Field(min_length=1, max_length=8000)
+
+
+@router.post('/{period}/asset-import', dependencies=[Depends(administrator)])
+def asset_import(period: str, payload: AssetImport):
+    checked_period(period)
+    try:
+        return envelope(read_asset_counts(period, payload.filename, payload.csv_text))
+    except (ValueError, csv.Error) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.get('/{period}/asset-template')
+def asset_template(period: str):
+    _, _, end, _ = checked_period(period)
+    stream = StringIO()
+    writer = csv.writer(stream)
+    writer.writerow(ASSET_COLUMNS)
+    writer.writerows(('SBC', end.isoformat(), category, '', '', '') for category in ASSETS)
+    return Response(content=stream.getvalue(), media_type='text/csv',
+                    headers={'Content-Disposition': f'attachment; filename="SBC_IREPS_Assets_{period}.csv"'})
 
 
 @router.post('/{period}/draft', dependencies=[Depends(administrator)])

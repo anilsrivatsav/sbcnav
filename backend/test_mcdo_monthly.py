@@ -15,9 +15,31 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from mcdo.monthly import ASSETS, calculate, export_workbook, period_dates
+from mcdo.asset_reports import ASSET_COLUMNS, read_asset_counts
 from mcdo.auth import administrator
 from models import McdoMonthlyPeriod, McdoMonthlyVersion
 import mcdo_monthly_router as api
+
+
+class AssetReportImportTests(unittest.TestCase):
+    def test_import_requires_all_nine_sbc_counts_from_the_exact_month_end(self):
+        date_value = '2026-11-30'
+        heading = ','.join(ASSET_COLUMNS)
+        lines = [f'SBC,{date_value},{category},2,1,0' for category in ASSETS]
+        content = '\n'.join([heading, *lines])
+        result = read_asset_counts('2026-11', 'sbc-nov.csv', content)
+        self.assertEqual(list(result['assets']), ASSETS)
+        self.assertEqual(result['assets']['RDN'], {'registered': 2, 'leased': 1, 'newly_created': 0})
+        self.assertFalse(result['assets_verified'])
+        for wrong in (
+            '\n'.join([heading, *lines[:-1]]),
+            content.replace(date_value, '2026-12-01', 1),
+            content.replace('SBC,', 'MYS,', 1),
+            content.replace(',2,1,0', ',2,3,0', 1),
+            content.replace(',2,1,0', ',2,1,', 1),
+        ):
+            with self.assertRaises(ValueError):
+                read_asset_counts('2026-11', 'sbc-nov.csv', wrong)
 
 
 def row(number, month, amount, code='Z-611', year='2026-27'):

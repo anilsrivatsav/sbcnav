@@ -757,13 +757,13 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def monthly_report_command(data):
-    """Two fixed authenticated report operations; the private key stays on this PC."""
+    """Run an allowed authenticated report operation using the saved office connection."""
     if not isinstance(data, dict) or set(data) != {'period', 'action', 'payload'}:
         raise ValueError('Invalid monthly report command.')
     period, action, payload = data['period'], data['action'], data['payload']
     if not isinstance(period, str) or not re.fullmatch(r'20\d{2}-(?:0[1-9]|1[0-2])', period):
         raise ValueError('Invalid report month.')
-    if action not in ('draft', 'complete') or not isinstance(payload, dict):
+    if action not in ('draft', 'complete', 'asset-import') or not isinstance(payload, dict):
         raise ValueError('Unknown monthly report action.')
     return request('/monthly/' + period + '/' + action, payload)
 
