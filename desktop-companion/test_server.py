@@ -19,6 +19,18 @@ class ControllerTests(unittest.TestCase):
         self.state.stop()
         self.folder.cleanup()
 
+    def test_scan_estimate_uses_newly_checked_items_after_resume(self):
+        with patch.object(server.time, 'monotonic', side_effect=[100, 104, 112, 113]):
+            self.controller.report_scan_progress('Contract lookups', 70, 100)
+            self.controller.report_scan_progress('Contract lookups', 71, 100)
+            self.assertIsNone(self.controller.snapshot()['scan_progress']['eta_seconds'])
+            self.controller.report_scan_progress('Contract lookups', 72, 100)
+            self.assertEqual(self.controller.snapshot()['scan_progress']['eta_seconds'], 168)
+            self.controller.report_scan_progress('Payment searches', 0, 8)
+            progress = self.controller.snapshot()['scan_progress']
+            self.assertEqual((progress['done'], progress['total']), (0, 8))
+            self.assertIsNone(progress['eta_seconds'])
+
     def test_restart_retains_run_without_claiming_completion(self):
         self.controller.save(phase='collecting', run={'run_id': 'saved', 'state': 'awaiting_ireps'})
         restored = server.Controller().snapshot()

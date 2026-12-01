@@ -314,7 +314,8 @@ class Ireps:
         records = {}
         category_cache = {}
         requests = queries if queries is not None else [(cat,'','01/01/1900','31/12/2099') for cat in categories]
-        for cat,contract,from_due,to_due in requests:
+        report_progress = getattr(self, 'payment_progress', None)
+        for done, (cat, contract, from_due, to_due) in enumerate(requests, 1):
             self.log('Reading collected payments: '+cat+((' / '+contract) if contract else '')+' • installment dues '+from_due+' to '+to_due)
             # Live verification showed that this site's Payment Date filter actually
             # matches installment pay-by dates. Blank filters revert to 90 days,
@@ -370,6 +371,8 @@ class Ireps:
                     raise RuntimeError('Conflicting duplicate invoice rows.')
                 records[item['invoice']] = item
             self.log(f'{cat}: checked {len(scanned)} records; {selected} collected in the update range.')
+            if report_progress:
+                report_progress(done, len(requests))
         return sorted(records.values(), key=lambda r:(r['paid'], r['invoice']))
 
     def failures(self, categories):

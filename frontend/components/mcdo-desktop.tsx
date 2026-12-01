@@ -7,11 +7,61 @@ import {McdoDeadlines,type Deadlines} from "./mcdo-deadlines";
 import {McdoMonthly} from "./mcdo-monthly";
 
 type Run={run_id:string;state:string;mode?:string;summary?:Record<string,number>;result?:Record<string,unknown>;warnings?:string[];overdue?:unknown[][];error?:string};
-type Status={configured:boolean;busy:boolean;phase:string;message:string;error?:string;start?:string;end?:string;run?:Run;logs:string[];installer_available?:boolean;inventory_retry?:boolean;adaptive_retry?:boolean};
+type ScanProgress={stage:string;done:number;total:number;eta_seconds:number|null};
+type Status={configured:boolean;busy:boolean;phase:string;message:string;error?:string;start?:string;end?:string;run?:Run;logs:string[];installer_available?:boolean;inventory_retry?:boolean;adaptive_retry?:boolean;scan_progress?:ScanProgress|null};
 type Summary={last_verified_check?:{through:string|null;verified_at:string;new_invoices:number}|null;report_update?:{period:string;status:string;workbook?:{id:string;filename:string};pending?:string[];issues?:string[]}|null;deadlines?:Deadlines;earnings:{latest_receipt_date:string|null;source:{row_count:number}|null}};
 const LOCAL="http://127.0.0.1:48722";
 const money=(v:number|undefined)=>v===undefined?"—":v.toLocaleString("en-IN",{style:"currency",currency:"INR",maximumFractionDigits:2});
 const date=(v:string|null|undefined)=>v?new Date(v).toLocaleDateString("en-IN",{timeZone:"Asia/Kolkata"}):"Not yet checked";
+
+function UpdateProgress({status}:{status:Status}) {
+  const {phase,run}=status;
+  const complete=phase==="complete"&&run?.state==="complete";
+  const paused=phase==="paused";
+  const stopped=phase==="error"||phase==="interrupted";
+  const starting=phase==="connecting"||phase==="login";
+  if (!status.busy&&!paused&&!stopped&&!complete) return null;
+  if (run?.mode==="sheets_to_oracle") return null;
+
+  const results=starting?undefined:run?.result;
+  const milestones=[
+    {label:"IREPS read",done:complete||(!starting&&(phase==="applying"||phase==="validating"&&run?.state==="preview_ready"||Boolean(run?.state==="needs_review"||run?.state==="paused")))},
+    {label:"Earnings sheet",done:complete||results?.earnings_verified===true},
+    {label:"Contract Master",done:complete||results?.master_verified===true},
+    {label:"Oracle",done:complete},
+  ];
+  const finished=milestones.filter(item=>item.done).length;
+  const percent=finished*25;
+  const currentPage=/^Checked (\d+) \/ (\d+) records in this category\.$/.exec(status.message);
+  const scan=phase==="collecting"?status.scan_progress||(currentPage?{
+    stage:"Current IREPS results",done:Number(currentPage[1]),total:Number(currentPage[2]),eta_seconds:null,
+  }:null):null;
+  const tone=stopped?"bg-red-600":paused?"bg-amber-500":complete?"bg-emerald-600":"bg-gradient-to-r from-blue-600 via-violet-600 to-indigo-600";
+  return <div className="mt-4 rounded-lg border border-line p-3 sm:p-4">
+    <div className="flex flex-wrap justify-between gap-x-3 gap-y-1 text-sm font-bold">
+      <span>{complete?"MCDO update verified":paused?"MCDO update paused":stopped?"MCDO update stopped":"MCDO update progress"}</span>
+      <span>{percent}% · {finished} of 4 checks complete</span>
+    </div>
+    <div role="progressbar" aria-label="MCDO checks complete" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}
+      className="mt-2 h-2.5 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
+      <div className={`h-full rounded-full transition-[width] motion-reduce:transition-none ${tone}`} style={{width:`${percent}%`}}/>
+    </div>
+    <ul className="mt-2 grid grid-cols-2 gap-1 text-xs sm:grid-cols-4">
+      {milestones.map(item=><li key={item.label} className={item.done?"font-semibold text-emerald-700 dark:text-emerald-300":"text-muted"}>
+        {item.done?"✓ ":""}{item.label}<span className="sr-only">{item.done?", complete":", pending"}</span>
+      </li>)}
+    </ul>
+    {scan&&scan.total>0&&<div className="mt-3 border-t border-line pt-3">
+      <p className="text-sm"><strong>{scan.stage}</strong> · {Math.floor(scan.done/scan.total*100)}% · {scan.done} of {scan.total} checked · {scan.total-scan.done} left</p>
+      <progress className="mt-1 h-2 w-full accent-indigo-600" aria-label={scan.stage} value={scan.done} max={scan.total}/>
+      {scan.done<scan.total&&<p className="mt-1 text-xs text-muted">
+        {scan.eta_seconds!==null?`Estimated time left for this step: about ${Math.max(1,Math.ceil(scan.eta_seconds/60))} min`:
+          status.scan_progress?"Estimating time for this step…":"IREPS is still loading results. Time left is unavailable."}
+      </p>}
+    </div>}
+    {starting&&<p className="mt-2 text-xs text-muted">{phase==="login"?"Timing starts after IREPS sign-in.":"Timing starts when IREPS checks begin."}</p>}
+  </div>;
+}
 
 export function Mcdo({onUpdated}:{onUpdated?:()=>void}) {
   const [status,setStatus]=useState<Status|null>(null),[summary,setSummary]=useState<Summary|null>(null);
@@ -90,6 +140,7 @@ export function Mcdo({onUpdated}:{onUpdated?:()=>void}) {
         <Button onClick={()=>command(resume?"resume":"start")} disabled={!ready||(busy&&!paused)}>{paused?<Play size={16}/>:<RefreshCw size={16}/>} {actionLabel}</Button>
         {busy&&!paused&&<Button variant="secondary" onClick={()=>command("pause")} disabled={!ready}><Pause size={16}/>Pause safely</Button>}
       </div>
+      {reachable&&status&&<UpdateProgress status={status}/>}
       <p role="status" aria-live="polite" className="mt-4 text-sm font-bold text-ink">{reachable?status?.message:"The dashboard remains available while the desktop connection is offline."}</p>
       {(error||status?.error)&&<p role="alert" className="mt-4 rounded-lg border border-red-300 p-3 text-sm text-red-700">{error||status?.error}</p>}
       <details className="mt-4"><summary className="cursor-pointer text-sm font-bold">Update details</summary>

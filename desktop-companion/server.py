@@ -89,6 +89,8 @@ def collector_due_dates(values):
 class Controller:
     def __init__(self):
         self.lock = threading.RLock()
+        self.scan_progress = None
+        self.scan_clock = None
         self.gate = threading.Event()
         self.gate.set()
         self.thread = None
@@ -115,6 +117,7 @@ class Controller:
                     'deskflow_busy': deskflow_busy,
                     'connected': True, 'version': '2.2.1', 'configured': (STATE / 'operator.key').exists(),
                     'monthly_reports': True, 'inventory_retry': True, 'adaptive_retry': True,
+                    'scan_progress': self.scan_progress,
                     'incremental_updates': True,
                     'installer_available': installer_path(STATE) is not None}
 
@@ -122,6 +125,21 @@ class Controller:
         message = str(message).split('\nCall log:', 1)[0]
         with self.lock:
             self.save(message=message, logs=(self.state['logs'] + [app.now().strftime('%H:%M:%S') + ' ' + message])[-100:])
+
+    def report_scan_progress(self, stage, done, total):
+        with self.lock:
+            now = time.monotonic()
+            if done == 0 or not self.scan_clock or self.scan_clock[0] != stage:
+                self.scan_clock = (stage, done, now)
+            _, initial, started = self.scan_clock
+            measured = done - initial
+            remaining = total - done
+            elapsed = now - started
+            self.scan_progress = {
+                'stage': stage, 'done': done, 'total': total,
+                'eta_seconds': round(elapsed / measured * remaining)
+                if measured >= 2 and elapsed >= 5 and remaining > 0 else None,
+            }
 
     def checkpoint(self):
         self.gate.wait()
@@ -143,6 +161,7 @@ class Controller:
                     self.save(message='Pausing after the current write is verified.')
                 else:
                     self.gate.clear()
+                    self.scan_clock = None
                     self.save(phase='paused', message='Paused. Resume continues the same scan.')
                 return
             if action == 'resume' and active:
@@ -158,6 +177,8 @@ class Controller:
             if not (STATE / 'operator.key').exists():
                 raise RuntimeError('This computer needs administrator setup.')
             self.gate.set()
+            self.scan_progress = None
+            self.scan_clock = None
             if action != 'resume':
                 self.save(scan_action=action)
             self.save(phase='connecting', error=None, message='Checking connection and saved progress…')
@@ -347,15 +368,22 @@ class Controller:
                 write_state(progress_path, progress)
         if incremental and 'statuses' not in progress:
             statuses = progress['discovered_statuses']
-            for k, contract in sorted(watched_contracts(cfg, progress['failures']).items()):
-                if k not in statuses:
-                    statuses[k] = reader.contract_record(contract, cfg['end'])
-                    progress['discovered_statuses'] = statuses
-                    write_state(progress_path, progress)
+            watched = watched_contracts(cfg, progress['failures'])
+            remaining = [(k, contract) for k, contract in sorted(watched.items()) if k not in statuses]
+            self.scan_clock = None
+            self.report_scan_progress('Contract lookups', len(watched) - len(remaining), len(watched))
+            for done, (k, contract) in enumerate(remaining, len(watched) - len(remaining) + 1):
+                statuses[k] = reader.contract_record(contract, cfg['end'])
+                progress['discovered_statuses'] = statuses
+                write_state(progress_path, progress)
+                self.report_scan_progress('Contract lookups', done, len(watched))
             progress['statuses'] = statuses
             write_state(progress_path, progress)
         if 'records' not in progress:
             queries = payment_queries(cfg, progress['statuses'], progress['failures']) if incremental else None
+            if incremental:
+                reader.payment_progress = lambda done, total: self.report_scan_progress('Payment searches', done, total)
+                self.report_scan_progress('Payment searches', 0, len(queries))
             progress['records'] = reader.payments(categories, cfg['start'], cfg['end'],
                 queries=queries,
                 existing=set(cfg['existing_invoices']), known_due=collector_due_dates(cfg['known_due']))
@@ -367,10 +395,14 @@ class Controller:
         pdfs = {}
         folder = STATE / ('Invoices-' + run_id)
         folder.mkdir(exist_ok=True)
-        for record in records:
+        if incremental:
+            self.report_scan_progress('Invoice checks', 0, len(records))
+        for done, record in enumerate(records, 1):
             self.checkpoint()
             self.log('Verifying invoice ' + record['invoice'])
             pdfs[record['invoice']] = base64.b64encode(reader.download(record, folder / (record['invoice'] + '.pdf'))).decode()
+            if incremental:
+                self.report_scan_progress('Invoice checks', done, len(records))
         wanted = {key(r['contract']) for r in records}
         if incremental:
             known = set(cfg['master_contracts'])
@@ -380,12 +412,16 @@ class Controller:
             if day(due).isoformat() in progress['paid_due'].get(key(contract), ()):
                 wanted.add(key(contract))
         terms = {}
-        for contract in sorted(wanted):
+        if incremental:
+            self.report_scan_progress('Contract schedule checks', 0, len(wanted))
+        for done, contract in enumerate(sorted(wanted), 1):
             self.checkpoint()
             if contract not in statuses:
                 raise RuntimeError('Paid contract is absent from the official contract list: ' + contract)
             self.log('Checking official unpaid schedule: ' + statuses[contract]['contract'])
             terms[contract] = reader.terms({**statuses[contract], 'asof': cfg['end']}, raw=True)
+            if incremental:
+                self.report_scan_progress('Contract schedule checks', done, len(wanted))
         result = dict(run_id=run_id, start=cfg['start'], end=cfg['end'], completed_categories=categories,
                     contracts=list(statuses.values()), payments=progress['observed'], failures=failures,
                     terms=terms, pdfs=pdfs, warnings=reader.warnings)
