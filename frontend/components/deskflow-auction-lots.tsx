@@ -20,7 +20,9 @@ type Schedule = { catalogue: string; lot: string; start: string; category: strin
 type Event = { at: string } & ({ kind: 'schedule'; data: Schedule } | { kind: 'review'; data: Review });
 type Status = 'ready' | 'pending' | 'reviewed' | 'saved';
 type Lot = Schedule & { current: boolean; status: Status; reasons: string[]; review: Review; events: Event[] };
-type Queue = { checked_at?: string; lots: Lot[] };
+type Queue = { checked_at?: string; lots: Lot[]; schedule_reconciliation?: {
+  checked_at?: string; attempted?: string; updated?: number; attention?: string[]; error?: string; stale?: boolean;
+} };
 type Filter = 'all' | 'ready' | 'reviewed' | 'exceptions';
 
 const statusLabels: Record<Status, string> = { ready: 'Ready for review', pending: 'Needs evidence', reviewed: 'Reviewed', saved: 'Workbook verified' };
@@ -33,7 +35,9 @@ const formatStamp = (stamp: string) => indianTime.format(new Date(stamp));
 const scheduleTime = (lot: Schedule) => lot.time_known === false ? 'Time unavailable' : labelTime(lot.start.slice(11, 16)) + ' IST';
 
 function worksheetIssue(lot: Lot, bookings: Booking[] | null) {
-  const matches = (bookings ?? []).filter(row => row.catalogueId?.trim().toUpperCase() === lot.catalogue.trim().toUpperCase());
+  const catalogueRows = (bookings ?? []).filter(row => row.catalogueId?.trim().toUpperCase() === lot.catalogue.trim().toUpperCase());
+  const active = catalogueRows.filter(row => row.status === 'scheduled');
+  const matches = lot.current && active.length ? active : catalogueRows;
   if (!matches.length || lot.time_known === false) return '';
   if (matches.length > 1) return `The schedule workbook has ${matches.length} rows for this catalogue.`;
   const row = matches[0];
@@ -199,10 +203,17 @@ export function DeskflowAuctionLots({ token, onFindLot }: { token: string; onFin
       {view === 'history' && <label>Auction month <input type="month" value={month} onChange={event => setMonth(event.target.value)} /></label>}
       {data?.checked_at && <span>IREPS schedule checked {formatStamp(data.checked_at)} IST</span>}
       {bookings === null && <span>Workbook schedule comparison unavailable</span>}
+      {view === 'upcoming' && data?.schedule_reconciliation?.checked_at === data?.checked_at && data?.checked_at &&
+        !data.schedule_reconciliation?.stale && <span>{data.schedule_reconciliation?.attention?.length
+          ? `${data.schedule_reconciliation.attention.length} catalogue(s) need schedule review`
+          : 'Schedule workbook reconciled'}</span>}
+      {view === 'upcoming' && data?.schedule_reconciliation?.attempted === data?.checked_at &&
+        data?.schedule_reconciliation?.error && <span>{data.schedule_reconciliation.error}</span>}
     </div>
     {error && <p className="auction-review-notice" role="status">{error}{data && ' Showing the last loaded results.'}</p>}
     {!data && !error && <p className="auction-review-hint" role="status">{view === 'history' && !month ? 'Choose an auction month.' : 'Loading auction lots…'}</p>}
     {data && <>
+      <p className="auction-review-hint">Schedule conflicts concern the auction date or workbook row. Expand a lot marked Needs evidence to see which reserve-price checks are still open.</p>
       <div className="auction-review-filters" aria-label="Filter auction lots">
         {([
           ['all', lots.length, 'All lots'], ['ready', ready, 'Ready for review'],
