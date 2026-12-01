@@ -150,7 +150,17 @@ export function McdoMonthly({refreshKey=""}:{refreshKey?:string}){
             {dirty?"Unsaved inputs":report.status}
           </span>
         </div>
-        <div className="mt-3 flex flex-wrap items-end gap-2">
+        <dl className="my-3 grid grid-cols-2 divide-x divide-line border-y border-line py-3">
+          <div className="min-w-0 pr-2 sm:pr-4">
+            <dt className="text-xs font-medium text-muted">Monthly earnings</dt>
+            <dd className="mt-1 break-words text-lg font-extrabold tabular-nums tracking-tight text-ink">{report.earnings.current_crore!=null?<>₹{format(report.earnings.current_crore)} <span className="text-xs font-semibold text-muted">cr</span></>:"—"}</dd>
+          </div>
+          <div className="min-w-0 pl-3 sm:pl-5">
+            <dt className="text-xs font-medium text-muted">Financial year to date</dt>
+            <dd className="mt-1 break-words text-lg font-extrabold tabular-nums tracking-tight text-ink">{report.earnings.cumulative_crore!=null?<>₹{format(report.earnings.cumulative_crore)} <span className="text-xs font-semibold text-muted">cr</span></>:"—"}</dd>
+          </div>
+        </dl>
+        <div className="flex flex-wrap items-end gap-2">
           <Button onClick={download} disabled={busy||!selectedVersion}><Download size={15}/>Download MCDO Excel</Button>
           {report.versions.length>1&&<label className="grid gap-1 text-xs font-bold">Saved version<select className={input} value={selectedVersion} onChange={e=>setSelectedVersion(e.target.value)} disabled={busy}>{report.versions.map(v=><option key={v.id} value={v.id}>Version {v.version}</option>)}</select></label>}
         </div>
@@ -163,7 +173,7 @@ export function McdoMonthly({refreshKey=""}:{refreshKey?:string}){
         </details>
       </div>
       <details className="mt-4 border-t border-line pt-3"><summary className="focus-ring cursor-pointer text-sm font-semibold text-ink">Report figures and completion details</summary><div className="mt-3">
-      <div className="grid gap-3 sm:grid-cols-3">{[["Previous cumulative · ₹ crore",report.earnings.previous_crore],["Selected month · ₹ crore",report.earnings.current_crore],["Cumulative · ₹ crore",report.earnings.cumulative_crore]].map(([label,value])=><div key={label} className="soft-inset rounded-lg border border-line p-3"><p className="text-xs text-muted">{label}</p><p className="mt-1 text-lg font-bold">{format(value)}</p></div>)}</div>
+      <p className="text-sm text-muted">Cumulative before this month <strong className="ml-1 text-ink">{format(report.earnings.previous_crore)} crore</strong></p>
       {(report.issues.length>0||report.pending.length>0)&&<div className="my-4 rounded-lg border border-amber-300 p-3"><p className="text-sm font-bold">Required before completion</p><ul className="mt-2 list-disc space-y-1 pl-5 text-sm">{[...report.issues,...report.pending].map((issue,i)=><li key={i}>{issue}</li>)}</ul></div>}
       <details className="my-4 rounded-lg border border-line p-3"><summary className="cursor-pointer text-sm font-bold">Monthly inputs and completion</summary>
         {!authenticated&&<p className="my-4 text-sm">Open the configured <strong>SBC NAV Updater</strong> on this PC, then refresh the page to use its saved office connection. Completed reports can be downloaded without reconnecting.</p>}

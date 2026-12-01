@@ -37,11 +37,11 @@ function UpdateProgress({status}:{status:Status}) {
   const scan=phase==="collecting"?status.scan_progress||(currentPage?{
     stage:"Current IREPS results",done:Number(currentPage[1]),total:Number(currentPage[2]),eta_seconds:null,
   }:null):null;
-  const tone=stopped?"bg-red-600":paused?"bg-amber-500":complete?"bg-emerald-600":"bg-gradient-to-r from-blue-600 via-violet-600 to-indigo-600";
-  return <div className="mt-4 rounded-lg border border-line p-3 sm:p-4">
-    <div className="flex flex-wrap justify-between gap-x-3 gap-y-1 text-sm font-bold">
-      <span>{complete?"MCDO update verified":paused?"MCDO update paused":stopped?"MCDO update stopped":"MCDO update progress"}</span>
-      <span>{percent}% · {finished} of 4 checks complete</span>
+  const tone=stopped?"bg-red-600":paused?"bg-amber-500":complete?"bg-emerald-600":"bg-gradient-to-r from-sky-500 to-indigo-600";
+  return <div className="mt-4 rounded-xl border border-line bg-surfaceStrong p-3 sm:p-4">
+    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+      <span className="text-sm font-bold">{complete?"Update verified":paused?"Update paused":stopped?"Update stopped":"Overall update"}</span>
+      <span className="text-xs font-semibold tabular-nums text-muted">{finished} of 4 checks · {percent}%</span>
     </div>
     <div role="progressbar" aria-label="MCDO checks complete" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}
       className="mt-2 h-2.5 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
@@ -52,9 +52,10 @@ function UpdateProgress({status}:{status:Status}) {
         {item.done?"✓ ":""}{item.label}<span className="sr-only">{item.done?", complete":", pending"}</span>
       </li>)}
     </ul>
-    {scan&&scan.total>0&&<div className="mt-3 border-t border-line pt-3">
-      <p className="text-sm"><strong>{scan.stage}</strong> · {Math.floor(scan.done/scan.total*100)}% · {scan.done} of {scan.total} checked · {scan.total-scan.done} left</p>
+    {scan&&scan.total>0&&<div className="mt-4 rounded-lg border border-line bg-surface p-3">
+      <p className="flex flex-wrap justify-between gap-x-3 text-sm"><strong>{scan.stage}</strong><span className="font-bold tabular-nums text-accentStrong">{Math.floor(scan.done/scan.total*100)}%</span></p>
       <progress className="mt-2 block h-2 w-full appearance-none overflow-hidden rounded-full bg-slate-200 [&::-moz-progress-bar]:bg-indigo-600 [&::-webkit-progress-bar]:bg-slate-200 [&::-webkit-progress-value]:bg-gradient-to-r [&::-webkit-progress-value]:from-sky-500 [&::-webkit-progress-value]:to-indigo-600 dark:bg-slate-700 dark:[&::-webkit-progress-bar]:bg-slate-700" aria-label={scan.stage} value={scan.done} max={scan.total}/>
+      <p className="mt-2 text-xs tabular-nums text-muted">{scan.done} of {scan.total} checked · {scan.total-scan.done} left</p>
       {scan.done<scan.total&&<p className="mt-1 text-xs text-muted">
         {scan.eta_seconds!==null?`Estimated time left for this step: about ${Math.max(1,Math.ceil(scan.eta_seconds/60))} min`:
           status.scan_progress?"Estimating time for this step…":"IREPS is still loading results. Time left is unavailable."}
@@ -130,10 +131,10 @@ export function Mcdo({onUpdated}:{onUpdated?:()=>void}) {
   const detailsClass=`${mcdoCard} group`;
   const accessoryHeading="focus-ring flex cursor-pointer list-none items-center gap-3 rounded-2xl p-4 text-sm font-bold text-ink [&::-webkit-details-marker]:hidden";
   return <div className="space-y-5 py-1">
-    <dl className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4" aria-label="MCDO overview">
+    <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4" aria-label="MCDO overview">
       <McdoMetric icon={ReceiptText} accent="indigo" label="Latest receipt" value={date(summary?.earnings.latest_receipt_date)} detail="Latest payment recorded in Oracle"/>
       <McdoMetric icon={ShieldCheck} accent="teal" label="IREPS checked through" value={summary?.last_verified_check?.through||"Not yet checked"} detail="Most recent verified receipt coverage"/>
-      <McdoMetric icon={Activity} accent="blue" label="Daily updater" value={updateState} detail="Scheduled at 9:30 AM IST"/>
+      <McdoMetric icon={Activity} accent="blue" label="Daily updater" value={updateState} detail="Scheduled at 9:30 AM IST" wide/>
     </dl>
     <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
     <McdoWorkspace icon={RefreshCw} accent="blue" title="Daily update" detail="Receipts, pending dues, contracts and auction schedules">

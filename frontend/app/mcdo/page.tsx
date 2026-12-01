@@ -12,7 +12,7 @@ export default function McdoPage() {
         <ChevronRight aria-hidden="true" size={13}/>
         <span aria-current="page">MCDO</span>
       </nav>
-      <h1 className="mt-2 text-3xl font-extrabold tracking-tight text-ink">Monthly Commercial Report</h1>
+      <h1 className="mt-2 text-2xl font-extrabold tracking-tight text-ink sm:text-3xl">Monthly Commercial Report</h1>
     </header>
     <Mcdo/>
   </main>;

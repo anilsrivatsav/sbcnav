@@ -18,18 +18,18 @@ export function McdoIcon({icon: Icon, accent, compact = false}: {
   </span>;
 }
 
-export function McdoMetric({icon, accent, label, value, detail}: {
-  icon: LucideIcon; accent: keyof typeof accents; label: string; value: string; detail: string;
+export function McdoMetric({icon, accent, label, value, detail, wide = false}: {
+  icon: LucideIcon; accent: keyof typeof accents; label: string; value: string; detail: string; wide?: boolean;
 }) {
-  return <div className={`${mcdoCard} p-4 sm:p-5`}>
-    <div className="flex items-center gap-4">
-      <McdoIcon icon={icon} accent={accent}/>
+  return <div className={`${mcdoCard} p-3 sm:p-5 ${wide?"col-span-2 sm:col-span-1":""}`}>
+    <div className={`flex gap-2.5 sm:items-center sm:gap-4 ${wide?"items-center":"flex-col sm:flex-row"}`}>
+      <McdoIcon icon={icon} accent={accent} compact/>
       <div className="min-w-0">
         <dt className="text-xs font-semibold text-muted">{label}</dt>
-        <dd className="mt-0.5 text-xl font-extrabold tracking-tight text-ink sm:text-2xl">{value}</dd>
+        <dd className="mt-0.5 text-base font-extrabold leading-tight tracking-tight text-ink sm:text-2xl">{value}</dd>
       </div>
     </div>
-    <dd className="mt-3 border-t border-line pt-3 text-xs text-muted">{detail}</dd>
+    <dd className="mt-3 hidden border-t border-line pt-3 text-xs text-muted sm:block">{detail}</dd>
   </div>;
 }
 
