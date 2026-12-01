@@ -1,8 +1,9 @@
 "use client";
 import {useCallback,useEffect,useRef,useState} from "react";
-import {Download,FolderOpen,RefreshCw} from "lucide-react";
+import {Download,FolderOpen,RefreshCw,FileSpreadsheet,CheckCircle2} from "lucide-react";
 import {fetchJson} from "../lib/api";
-import {Button,Panel} from "./ui";
+import {Button} from "./ui";
+import {McdoWorkspace} from "./mcdo-cards";
 
 type Counts={registered:number|string;leased:number|string;newly_created:number|string};
 type Configuration={annual_target_crore:string|null;target_source:string;earnings_complete:boolean;earnings_checked_through:string|null;earnings_note:string;asset_position_date:string|null;asset_source:string;assets:Record<string,Counts>;assets_verified:boolean};
@@ -130,18 +131,38 @@ export function McdoMonthly({refreshKey=""}:{refreshKey?:string}){
       }
     }catch(e){setError(e instanceof Error?e.message:"Could not save the report.");}finally{setBusy(false);}
   }
-  return <Panel title="Monthly report" subtitle="SBC Division · Available when the month’s data is complete">
-    <div className="flex flex-wrap items-end gap-3">
+  const saved=report?.status==="Ready to Download"&&!dirty;
+  return <McdoWorkspace icon={FileSpreadsheet} accent="indigo" title="Monthly report" detail="SBC Division · Excel reports by month">
+    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-3 sm:grid-cols-[minmax(0,.65fr)_minmax(0,1.35fr)_auto]">
       <label className="grid gap-1 text-xs font-bold">Financial year<select className={input} value={year||overview?.selected_year||""} disabled={busy} onChange={e=>{setYear(e.target.value);setMessage("");}}>{overview?.years.map(y=><option key={y}>{y}</option>)}</select></label>
-      <label className="grid gap-1 text-xs font-bold">Month<select className={input} value={period} disabled={busy} onChange={e=>{setPeriod(e.target.value);setMessage("");}}>{overview?.months.map(m=><option key={m.period} value={m.period}>{m.month_name} {m.period.slice(0,4)} · {m.status}{m.versions.length?` · ${m.versions.length} saved`:""}</option>)}</select></label>
-      <Button variant="secondary" disabled={busy||loading} onClick={()=>{void loadOverview();void loadReport();}}><RefreshCw size={15}/>Refresh</Button>
+      <label className="col-span-2 row-start-2 grid min-w-0 gap-1 text-xs font-bold sm:col-span-1 sm:row-start-auto">Month<select className={input} value={period} disabled={busy} onChange={e=>{setPeriod(e.target.value);setMessage("");}}>{overview?.months.map(m=><option key={m.period} value={m.period}>{m.month_name} {m.period.slice(0,4)} · {m.status}</option>)}</select></label>
+      <Button variant="secondary" className="col-start-2 row-start-1 sm:col-start-auto sm:row-start-auto" disabled={busy||loading} onClick={()=>{void loadOverview().catch(e=>setError(e instanceof Error?e.message:"Report list could not refresh."));void loadReport();}}><RefreshCw size={15}/>Refresh</Button>
     </div>
     {error&&<p role="alert" className="mt-3 text-sm text-red-700">{error}</p>}
     {message&&<p role="status" className="mt-3 text-sm font-bold">{message}</p>}
     {loading&&<p role="status" className="mt-3 text-sm">Loading monthly data…</p>}
     {report&&<>
-      <p className="my-4 text-sm font-bold">{dirty?"Unsaved inputs":report.status}</p>
-      <details className="my-4 border-t border-line pt-3"><summary className="cursor-pointer text-sm font-bold">Report figures and completion details</summary><div className="mt-3">
+      <div className="mt-5 rounded-xl border border-line bg-surfaceStrong p-3 sm:p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-extrabold text-ink">{report.month_name} {period.slice(0,4)}</h3>
+          <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${saved?"bg-emerald-500/10 text-emerald-700 dark:text-emerald-300":"bg-amber-500/10 text-amber-800 dark:text-amber-200"}`}>
+            {saved&&<CheckCircle2 aria-hidden="true" size={14}/>}
+            {dirty?"Unsaved inputs":report.status}
+          </span>
+        </div>
+        <div className="mt-3 flex flex-wrap items-end gap-2">
+          <Button onClick={download} disabled={busy||!selectedVersion}><Download size={15}/>Download MCDO Excel</Button>
+          {report.versions.length>1&&<label className="grid gap-1 text-xs font-bold">Saved version<select className={input} value={selectedVersion} onChange={e=>setSelectedVersion(e.target.value)} disabled={busy}>{report.versions.map(v=><option key={v.id} value={v.id}>Version {v.version}</option>)}</select></label>}
+        </div>
+        <details className="mt-3 text-xs text-muted"><summary className="focus-ring cursor-pointer font-semibold">{folder?`Download folder · ${folder.name}`:"Download location"}</summary>
+          <p className="mt-2 break-words">{defaultFolder}</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button size="sm" variant="secondary" onClick={chooseFolder} disabled={busy}><FolderOpen size={14}/>Choose MCDO folder</Button>
+            {folder&&<Button size="sm" variant="ghost" disabled={busy} onClick={()=>setFolder(null)}>Use browser downloads</Button>}
+          </div>
+        </details>
+      </div>
+      <details className="mt-4 border-t border-line pt-3"><summary className="focus-ring cursor-pointer text-sm font-semibold text-ink">Report figures and completion details</summary><div className="mt-3">
       <div className="grid gap-3 sm:grid-cols-3">{[["Previous cumulative · ₹ crore",report.earnings.previous_crore],["Selected month · ₹ crore",report.earnings.current_crore],["Cumulative · ₹ crore",report.earnings.cumulative_crore]].map(([label,value])=><div key={label} className="soft-inset rounded-lg border border-line p-3"><p className="text-xs text-muted">{label}</p><p className="mt-1 text-lg font-bold">{format(value)}</p></div>)}</div>
       {(report.issues.length>0||report.pending.length>0)&&<div className="my-4 rounded-lg border border-amber-300 p-3"><p className="text-sm font-bold">Required before completion</p><ul className="mt-2 list-disc space-y-1 pl-5 text-sm">{[...report.issues,...report.pending].map((issue,i)=><li key={i}>{issue}</li>)}</ul></div>}
       <details className="my-4 rounded-lg border border-line p-3"><summary className="cursor-pointer text-sm font-bold">Monthly inputs and completion</summary>
@@ -170,14 +191,7 @@ export function McdoMonthly({refreshKey=""}:{refreshKey?:string}){
       {Boolean(report.notes?.length)&&<details className="my-4 text-sm"><summary className="cursor-pointer font-bold">Source reporting notes · {report.notes?.length}</summary><p className="mt-2 text-xs text-muted">Year/Month and Detailed Head control this report, matching the maintained earnings sheet. Original receipt dates and allocation codes remain unchanged.</p><ul className="mt-2 list-disc space-y-1 pl-5 text-xs">{report.notes?.map((note,i)=><li key={i}>{note}</li>)}</ul></details>}
       <details className="my-4 text-sm"><summary className="cursor-pointer font-bold">Policy totals · ₹ crore</summary><div className="mt-2 grid grid-cols-3 gap-2">{Object.entries(report.policies_crore).map(([code,value])=><p key={code}>{code}: <strong>{format(value)}</strong></p>)}</div><p className="mt-2 text-xs text-muted">Uses NFR earnings excluding GST. PUB and NFR overlap and are not added. The Excel template's percentages show excess / shortfall against target.</p></details>
       </div></details>
-      <div className="flex flex-wrap items-end gap-3">
-        <label className="grid gap-1 text-xs font-bold">Saved report<select className={input} value={selectedVersion} onChange={e=>setSelectedVersion(e.target.value)} disabled={busy||!report.versions.length}>{!report.versions.length&&<option value="">No completed version</option>}{report.versions.map(v=><option key={v.id} value={v.id}>Version {v.version}</option>)}</select></label>
-        <Button onClick={download} disabled={busy||!selectedVersion}><Download size={15}/>Download MCDO Excel</Button>
-        <Button variant="secondary" onClick={chooseFolder} disabled={busy}><FolderOpen size={15}/>{folder?`Folder: ${folder.name}`:"Choose MCDO folder"}</Button>
-        {folder&&<Button variant="ghost" disabled={busy} onClick={()=>setFolder(null)}>Use browser downloads</Button>}
-      </div>
-      <details className="mt-3 text-xs text-muted"><summary className="cursor-pointer">Download location</summary><p className="mt-2 break-words">{defaultFolder}</p><p className="mt-1">Choose this folder once in this browser. Existing files are preserved.</p></details>
       {report.versions.length>0&&report.status!=="Ready to Download"&&<p className="mt-2 text-xs text-muted">Saved versions remain available. Changed source data or inputs require completion of a revised version.</p>}
     </>}
-  </Panel>;
+  </McdoWorkspace>;
 }
