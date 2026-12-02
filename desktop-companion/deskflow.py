@@ -597,18 +597,14 @@ class Deskflow:
                 self.state.update(phase='collecting',message='Reading IREPS catalogues. Keep the updater Chrome window open.')
                 if action=='contracts':
                     reader.navigate('Contracts')
-                    def window(first,last):
-                        self.state.update(message=f'Reading contracts dated {first} to {last}…')
-                        reader.search('---All---',start=first.strftime('%d/%m/%Y'),end=last.strftime('%d/%m/%Y'))
-                        try:return reader.all_rows('contracts')
-                        except RuntimeError as exc:
-                            if last<=first or not any(text in str(exc) for text in ('repeated a page','pagination stopped','row count mismatch')):raise
-                            middle=first+(last-first)//2
-                            return window(first,middle)+window(middle+timedelta(days=1),last)
                     first,last=date.fromisoformat(start),date.fromisoformat(end);entries=[]
                     while first<=last:
                         until=min(first+timedelta(days=59),last)
-                        entries.extend(window(first,until));first=until+timedelta(days=1)
+                        self.state.update(message=f'Reading contracts dated {first} to {until}…')
+                        entries.extend(reader.read_category_rows(
+                            'Contracts', '---All---', 'contracts',
+                            start=first.strftime('%d/%m/%Y'), end=until.strftime('%d/%m/%Y')))
+                        first=until+timedelta(days=1)
                     rows=[];seen=set()
                     for entry in entries:
                         c=entry['cells']

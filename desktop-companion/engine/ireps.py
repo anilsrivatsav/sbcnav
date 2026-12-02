@@ -240,8 +240,10 @@ class Ireps:
             if dated_query and day(filters['start']) < day(filters['end']):
                 return self.read_date_partitions(navigation, category, mode, filters)
             if dated_query:
-                self.log(f'{category} on {filters["start"]}: {str(exc).splitlines()[0]}')
-                raise
+                self.log(f'Retrying {category} on {filters["start"]}: {str(exc).splitlines()[0]}')
+                self.navigate(navigation)
+                self.search(category, **filters)
+                return self.all_rows(mode, filtered=filtered)
             self.log('Retrying the interrupted category: ' + category)
             self.navigate(navigation)
             self.search(category, **filters)

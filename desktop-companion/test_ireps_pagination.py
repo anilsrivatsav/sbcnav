@@ -76,6 +76,19 @@ class DatePartitionTests(TestCase):
         reader.navigate.assert_called_once_with('Contracts')
         self.assertEqual(reader.search.call_args_list[0],reader.search.call_args_list[1])
 
+    def test_empty_page_retries_individual_contract_date(self):
+        reader = Ireps.__new__(Ireps)
+        reader.check = Mock()
+        reader.log = Mock()
+        reader.navigate = Mock()
+        reader.search = Mock()
+        complete = [{'cells': ['SBC-AWARD-26']}]
+        reader.all_rows = Mock(side_effect=[IncompleteResultsError('IREPS returned an empty page at 3 of 11.'), complete])
+        result = reader.read_category_rows('Contracts','---All---','contracts',start='02/12/2026',end='02/12/2026')
+        self.assertEqual(result, complete)
+        reader.navigate.assert_called_once_with('Contracts')
+        self.assertEqual(reader.search.call_args_list[0], reader.search.call_args_list[1])
+
     def test_empty_contract_window_overrides_stale_category_count(self):
         reader = Ireps.__new__(Ireps)
         reader.page = Mock()
