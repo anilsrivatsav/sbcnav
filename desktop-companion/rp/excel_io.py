@@ -117,10 +117,11 @@ def append_existing(path, group, records, allow_existing=False, preserve_pending
             if rn in reviewed_existing:
                 fields={k:v for k,v in fields.items() if k in (rpcol,notecol,basecol,factorcol,metadata_col)}
                 if preserve_pending and not calc.ready:
-                    # An unresolved refresh must never erase the user's existing value or workings.
+                    # The sync report carries pending evidence. Keep the RP remark suitable for IREPS.
                     oldnote=_text(next((c for c in row if c.get('r')==notecol+str(rn)),None),ss)
                     original=oldnote.split('\nDeskflow update:')[0]
-                    fields={notecol:original+'\nDeskflow update: '+calc.missing,metadata_col:marker}
+                    fields={metadata_col:marker}
+                    if original!=oldnote:fields[notecol]=original
             for c in list(row):
                 if re.match('[A-Z]+',c.get('r'))[0]in fields:row.remove(c)
             for col,value in sorted(fields.items(),key=lambda x:(len(x[0]),x[0])):cell(row,col,value,formula if col==rpcol else None,templates.get(rpcol)if col in(basecol,factorcol)else None)

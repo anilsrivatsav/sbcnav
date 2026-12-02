@@ -102,7 +102,8 @@ class ReviewTests(unittest.TestCase):
             p.commit();p.close()
         after=cells(target,'Table1')
         self.assertEqual(before[address],after[address])
-        self.assertEqual(after['F'+row.get('r')].count('Deskflow update:'),1)
+        note='F'+row.get('r')
+        self.assertEqual(after.get(note,''),before.get(note,'').split('\nDeskflow update:')[0])
     def test_duplicate_and_future_auctions_rejected(self):
         draft=self.draft();row={'date':'2026-10-01','outcome':'No Bids','source':'fixture'};draft['auctions']=[row,dict(row)]
         with self.assertRaisesRegex(ValueError,'Duplicate'):self.d.save(draft)
