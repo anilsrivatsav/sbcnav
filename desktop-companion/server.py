@@ -487,6 +487,10 @@ class WorkbookArchiveSync:
         with self.lock:
             return {**self.state, 'busy': bool(self.thread and self.thread.is_alive())}
 
+    def background_busy(self):
+        with self.lock:
+            return bool(self.thread and self.thread is not deskflow.thread and self.thread.is_alive())
+
     def save(self, **changes):
         with self.lock:
             self.state.update(changes)
@@ -523,19 +527,30 @@ class WorkbookArchiveSync:
 
     def work(self, force, update_local=False, reviewed_only=False):
         from rp.workbooks import WorkbookSelection
+
+        def update_workflow(**details):
+            if update_local and 'workflow' in deskflow.state:
+                deskflow.state['workflow'] = {**deskflow.state['workflow'], **details}
+
         try:
             if update_local or reviewed_only:
                 self.save(phase='collecting',message='Collecting IREPS lots and updating the selected Excel files before uploading the website copy.',error=None)
                 report=deskflow.write_workbooks(ready_only=True) if reviewed_only else deskflow.update_workbooks()
                 if not report and deskflow.state.get('phase') == 'stopped':
-                    self.save(phase='stopped',message='Deskflow update stopped. Saved evidence is retained.',error=None)
+                    message = 'Deskflow update stopped. Saved evidence is retained.'
+                    self.save(phase='stopped',message=message,error=None)
+                    update_workflow(outcome='stopped', detail=message)
                     return
                 if not report or deskflow.state.get('error'):
                     raise RuntimeError(deskflow.state.get('error') or 'Excel update did not complete. Website upload stopped.')
                 if report.get('no_lots'):
-                    self.save(phase='complete',message='No lots pending reserve price. The website listing has been refreshed.',error=None)
+                    message = 'No lots pending reserve price. The website listing has been refreshed.'
+                    self.save(phase='complete',message=message,error=None)
+                    update_workflow(outcome='complete', detail=message)
                     return
                 self.save(writeback={'files':report['saved'],'calculated':report['calculated'],'pending':len(report['pending']),'at':report['at']})
+                update_workflow(stage='archive', files_saved=len(report['saved']),
+                                calculated=report['calculated'], pending=len(report['pending']))
                 if reviewed_only:
                     state=dict(deskflow.state);deskflow.import_baseline();deskflow.state.update(state)
             self.save(phase='checking', message='Checking selected local workbooks.', error=None)
@@ -565,15 +580,25 @@ class WorkbookArchiveSync:
             endpoint = API.rsplit('/', 1)[0] + '/deskflow/agent/workbook-archive'
             req = urllib.request.Request(endpoint, data=bundle,
                 headers={'Authorization': 'Bearer ' + credential, 'Content-Type': 'application/zip'})
-            try:
-                with urllib.request.urlopen(req, timeout=120) as response:
-                    result = json.load(response)
-            except urllib.error.HTTPError as exc:
+            # Retry the same snapshot. The archive endpoint deduplicates unchanged
+            # workbook content, so this also covers a lost successful response.
+            for attempt in range(1, 4):
                 try:
-                    detail = json.load(exc).get('detail', 'Workbook archive update failed.')
-                except (OSError, ValueError):
-                    detail = 'Workbook archive update failed.'
-                raise RuntimeError(str(detail)) from None
+                    with urllib.request.urlopen(req, timeout=120) as response:
+                        result = json.load(response)
+                    break
+                except urllib.error.HTTPError as exc:
+                    if exc.code not in (408, 429, 500, 502, 503, 504) or attempt == 3:
+                        try:
+                            detail = json.load(exc).get('detail', 'Workbook archive update failed.')
+                        except (OSError, ValueError):
+                            detail = 'Workbook archive update failed.'
+                        raise RuntimeError(str(detail)) from None
+                except (urllib.error.URLError, TimeoutError, ConnectionError):
+                    if attempt == 3:
+                        raise RuntimeError('The workbook archive is unreachable after three attempts.') from None
+                self.save(phase='uploading', message=f'Temporary upload failure. Retrying website archive ({attempt + 1} of 3).')
+                time.sleep(5 * attempt)
             message='Saved Excel files uploaded to the website archive.'
             if update_local:message=f"Two-way sync complete: {len(report['saved'])} Excel files updated with backups; the website archive now matches the saved files."
             elif self.snapshot().get('writeback'):
@@ -581,8 +606,13 @@ class WorkbookArchiveSync:
             self.save(phase='complete', message=message,
                 digest=digest, revision=result['generatedAt'], rows=result['totalRows'],
                 records=result['auctionRecordCount'], error=None)
+            if update_local and 'workflow' in deskflow.state:
+                update_workflow(stage='done', outcome='complete', archive_rows=result['totalRows'],
+                                completed=[*deskflow.state['workflow']['completed'], 'archive'], detail=message)
         except Exception as exc:
-            self.save(phase='error', message='Workbook sync needs attention.', error=str(exc)[:500])
+            detail = str(exc)[:500]
+            self.save(phase='error', message='Workbook sync needs attention.', error=detail)
+            update_workflow(outcome='error', detail=detail)
 
 
 archive_sync = WorkbookArchiveSync()
@@ -822,37 +852,40 @@ def deskflow_relay_loop():
                 headers={'Authorization': 'Bearer ' + credential, 'Content-Type': 'application/json'})
             with urllib.request.urlopen(req, timeout=20) as response:
                 command = json.load(response)
-            if not software_update_running() and time.monotonic() - last_archive_check >= 60:
-                last_archive_check = time.monotonic()
-                archive_sync.start()
             command_id = command.get('command_id')
-            if command_id and command_id != ack:
+            action = command.get('action')
+            # Leave the manual command queued until the passive upload finishes.
+            waiting_for_archive = action in ('sync-workbooks', 'save-reviewed') and archive_sync.background_busy()
+            if command_id and command_id != ack and not waiting_for_archive:
                 # Record the command before executing: updates can restart this process.
                 ack_path.write_text(json.dumps({'command_id': command_id}), encoding='utf-8')
                 try:
-                    if command.get('action') == 'software-update':
+                    if action == 'software-update':
                         start_software_update()
-                    elif command.get('action') == 'sync-workbooks':
+                    elif action == 'sync-workbooks':
                         if software_update_running():
                             raise RuntimeError('The desktop companion is updating. Wait for it to finish.')
                         archive_sync.start(force=True,update_local=True)
-                    elif command.get('action') == 'save-reviewed':
+                    elif action == 'save-reviewed':
                         archive_sync.start(force=True,reviewed_only=True)
-                    elif command.get('action') == 'schedule-pdf':
+                    elif action == 'schedule-pdf':
                         with controller.lock, deskflow.lock:
                             if software_update_running():
                                 raise RuntimeError('The desktop companion is updating. Wait for it to finish.')
                             deskflow.command('schedule-pdf', {'request_id': command_id})
-                    elif command.get('action') in ('collect', 'history','link-asset','save-review','review-proposal','cancel'):
+                    elif action in ('collect', 'history','link-asset','save-review','review-proposal','cancel'):
                         with controller.lock, deskflow.lock:
                             if software_update_running():
                                 raise RuntimeError('The desktop companion is updating. Wait for it to finish.')
-                            deskflow.command(command['action'], command.get('payload',{}))
+                            deskflow.command(action, command.get('payload',{}))
                 except (ValueError, RuntimeError) as exc:
-                    if command.get('action') == 'schedule-pdf':
+                    if action == 'schedule-pdf':
                         deskflow.set_schedule_pdf(command_id, phase='error', message=str(exc))
                     else:
                         deskflow.state.update(phase='error', error=str(exc), message='Deskflow command could not start.')
+            if not command_id and not software_update_running() and time.monotonic() - last_archive_check >= 60:
+                last_archive_check = time.monotonic()
+                archive_sync.start()
         except Exception:
             pass  # Retain local collection and retry when the API is available.
         time.sleep(8)

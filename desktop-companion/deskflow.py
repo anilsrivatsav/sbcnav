@@ -290,7 +290,7 @@ class Deskflow:
         return cached[1]
 
     def update_workbooks(self):
-        workflow = {'stage': 'workbooks', 'completed': [], 'lot_count': None}
+        workflow = {'stage': 'workbooks', 'completed': [], 'lot_count': None, 'started_at': datetime.now(IST).isoformat()}
         self.state['workflow'] = workflow
 
         def start_stage(stage):
@@ -340,6 +340,8 @@ class Deskflow:
                     finish_stage(stage)
             start_stage('excel')
             report=self.write_workbooks(ready_only=False)
+            if report is None or self.state.get('error'):
+                return
             self.import_baseline()
             finish_stage('excel')
             start_stage('done')
