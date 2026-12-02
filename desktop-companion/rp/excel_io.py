@@ -101,6 +101,8 @@ def append_existing(path, group, records, allow_existing=False, preserve_pending
         modified_rows=set()
         for record in records:
             lot=record['lot'];calc=record['result'];marker=record_marker(record)
+            if calc.ready and not 0 < len(calc.justification) <= 300:
+                raise ValueError('The IREPS justification must contain 1 to 300 characters: '+lot['lot'])
             if marker in owned:row=owned[marker];rn=int(row.get('r'));modified_rows.add(rn);reviewed_existing.add(rn)
             else:last+=1;rn=last;row=E.SubElement(sd,Q('row'),r=str(rn))
             row.set('ht',str(max(float(row.get('ht') or 0),90,(len(calc.justification or calc.missing)//70+1)*15)));row.set('customHeight','1')
@@ -110,16 +112,19 @@ def append_existing(path, group, records, allow_existing=False, preserve_pending
             except ValueError:day=d
             rate=float(calc.rp)if calc.ready else None
             if group=='commercial':
-                fields={'A':day,'B':record['inputs']['family'],'C':lot.get('station',''),'D':lot.get('description',''),'E':rate,'F':calc.justification if calc.ready else'Value pending: '+calc.missing,'G':lot.get('rate_unit',''),'H':record.get('contract',{}).get('lar',''),'I':record.get('last',{}).get('outcome',''),'J':record.get('contract',{}).get('status',''),'K':record['inputs']['family'],'L':lot['lot'],'N':lot.get('catalogue',''),'P':'Proposed value (app)','Q':('Calculated from verified evidence' if calc.ready else 'Pending evidence; existing value is not reverified')+'; see Deskflow audit history','R':float(calc.base)if calc.ready else None,'S':float(calc.multiplier)if calc.ready else None}
-            elif group=='parcel':fields={'A':day,'C':lot.get('train')or references(lot)['train'],'F':lot['lot'],'G':record.get('contract',{}).get('lar',''),'M':rate,'N':lot.get('trips_days',''),'P':calc.justification if calc.ready else'Value pending: '+calc.missing,'Q':lot['lot'],'R':lot.get('catalogue',''),'S':lot.get('rate_unit',''),'U':'Value pending','V':lot.get('description',''),'W':lot.get('category',''),'Y':float(calc.base)if calc.ready else None,'Z':float(calc.multiplier)if calc.ready else None}
-            else:fields={'A':day,'C':lot['lot'],'D':lot.get('station',''),'F':record['inputs']['family'],'J':record['inputs'].get('finance_fee',''),'L':rate,'M':calc.justification if calc.ready else'Value pending: '+calc.missing,'N':lot['lot'],'O':'Value pending','P':lot.get('catalogue',''),'Q':lot.get('rate_unit',''),'R':lot.get('trips_days',''),'U':lot.get('category',''),'V':'DeskFlow proposal; not fixed on IREPS','W':float(calc.base)if calc.ready else None,'X':float(calc.multiplier)if calc.ready else None}
+                fields={'A':day,'B':record['inputs']['family'],'C':lot.get('station',''),'D':lot.get('description',''),'E':rate,'F':calc.justification if calc.ready else '','G':lot.get('rate_unit',''),'H':record.get('contract',{}).get('lar',''),'I':record.get('last',{}).get('outcome',''),'J':record.get('contract',{}).get('status',''),'K':record['inputs']['family'],'L':lot['lot'],'N':lot.get('catalogue',''),'P':'Proposed value (app)','Q':'Calculated from verified evidence; see Deskflow audit history' if calc.ready else 'Pending evidence: '+calc.missing,'R':float(calc.base)if calc.ready else None,'S':float(calc.multiplier)if calc.ready else None}
+            elif group=='parcel':fields={'A':day,'C':lot.get('train')or references(lot)['train'],'F':lot['lot'],'G':record.get('contract',{}).get('lar',''),'M':rate,'N':lot.get('trips_days',''),'P':calc.justification if calc.ready else '','Q':lot['lot'],'R':lot.get('catalogue',''),'S':lot.get('rate_unit',''),'U':'Draft RP' if calc.ready else 'Pending evidence: '+calc.missing,'V':lot.get('description',''),'W':lot.get('category',''),'Y':float(calc.base)if calc.ready else None,'Z':float(calc.multiplier)if calc.ready else None}
+            else:fields={'A':day,'C':lot['lot'],'D':lot.get('station',''),'F':record['inputs']['family'],'J':record['inputs'].get('finance_fee',''),'L':rate,'M':calc.justification if calc.ready else '','N':lot['lot'],'O':'Draft RP' if calc.ready else 'Pending evidence: '+calc.missing,'P':lot.get('catalogue',''),'Q':lot.get('rate_unit',''),'R':lot.get('trips_days',''),'U':lot.get('category',''),'V':'DeskFlow proposal; not fixed on IREPS','W':float(calc.base)if calc.ready else None,'X':float(calc.multiplier)if calc.ready else None}
             fields[metadata_col]=marker
             if rn in reviewed_existing:
                 fields={k:v for k,v in fields.items() if k in (rpcol,notecol,basecol,factorcol,metadata_col)}
+                if record.get('note_only'):
+                    fields={notecol:calc.justification,metadata_col:marker}
                 if preserve_pending and not calc.ready:
                     # The sync report carries pending evidence. Keep the RP remark suitable for IREPS.
                     oldnote=_text(next((c for c in row if c.get('r')==notecol+str(rn)),None),ss)
-                    original=oldnote.split('\nDeskflow update:')[0]
+                    original=re.split(r'\s*Deskflow update:',oldnote,maxsplit=1,flags=re.I)[0]
+                    if re.match(r'^(?:RP|Value) pending\s*:',original,re.I):original=''
                     fields={metadata_col:marker}
                     if original!=oldnote:fields[notecol]=original
             for c in list(row):

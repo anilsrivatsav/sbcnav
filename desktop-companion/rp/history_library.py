@@ -212,6 +212,9 @@ class HistoryLibrary:
                     c.execute('UPDATE df_auctions SET active=0 WHERE identity=?', (legacy_identity,))
         if prior:
             old = json.loads(prior[0])
+            if ('lot_details' not in value and old.get('lot_details') and
+                    all(old.get(field) == value.get(field) for field in ('category','description','rate_unit','trips_days'))):
+                value['lot_details'] = old['lot_details']
             if old.get('outcome') == value.get('outcome') and old.get('rate_unit') == value.get('rate_unit'):
                 fresh_bid_rows=bool(value.get('bid_rows'))
                 for field in ('bid_rate', 'bid_value', 'bid_source', 'bid_rows', 'bid_rate_basis', 'bid_captured_at', 'awardee', 'awardee_source'):
@@ -338,13 +341,19 @@ class HistoryLibrary:
             if start<=boundary and stop>=first:through=max(through or first,stop)
         return {'from_date':first,'through':through,'complete':bool(through and through>=date.today().isoformat())}
 
-    def auctions_for(self, lot):
+    def auctions_for(self, lot, asset_prefix=''):
         names = {code(lot.get('lot'))}
         with self.store.connect() as c:
             names.update(r[0] for r in c.execute('SELECT previous_code FROM df_asset_links WHERE current_code=? AND scope=?', (code(lot.get('lot')), scope(lot))))
             result = []
             for name in names:
                 result.extend(json.loads(r[0]) for r in c.execute('SELECT data FROM df_auctions WHERE lot=? AND active=1 AND auction_date<? ORDER BY auction_date,catalogue', (name, lot.get('start', ''))))
+            if asset_prefix:
+                prefix = code(asset_prefix) + '-'
+                candidates = (json.loads(r[0]) for r in c.execute(
+                    'SELECT data FROM df_auctions WHERE lot>=? AND lot<? AND active=1 AND auction_date<?',
+                    (prefix, prefix[:-1]+'.', lot.get('start', ''))))
+                result.extend(row for row in candidates if code(row['lot']) not in names)
         for row in result:
             row['previous_lot'] = row['lot']
         return sorted(result, key=lambda r: (r['date'], r['catalogue'], r['lot']))
@@ -397,6 +406,15 @@ class HistoryLibrary:
                 (datetime.now().isoformat(), key, revision)).rowcount
             if not changed:
                 raise ValueError('Only the reviewed proposal revision can be marked saved.')
+
+    def mark_automatic_saved(self, key, revision):
+        with self.store.connect() as c:
+            row = c.execute('SELECT result FROM df_proposals WHERE lot_key=? AND revision=?', (key, revision)).fetchone()
+            if not row or not json.loads(row[0]).get('rule', '').startswith('automatic_'):
+                raise ValueError('The automatic proposal changed before saving.')
+            c.execute("UPDATE df_proposals SET status='saved',saved_at=? WHERE lot_key=? AND revision=?",
+                      (datetime.now().isoformat(), key, revision))
+            self.store.log(c, 'automatic_rp_saved', {'key': key, 'revision': revision})
 
     def status(self):
         with self.store.connect() as c:

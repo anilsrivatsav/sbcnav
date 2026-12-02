@@ -19,6 +19,24 @@ def _amount(value):
 def _pricing_basis(lot, auctions, contract, inputs, result):
     """Check the saved base and factor against the source fields, without calling the pricing engine."""
     rule = result.get('rule')
+    if rule and rule.startswith('automatic_'):
+        basis = inputs.get('automatic', {})
+        mode = basis.get('mode')
+        last = auctions[-1] if auctions else {}
+        failures = sum(event.get('outcome') in ('Rejected', 'No Bids') for event in auctions)
+        factor = {'running': Decimal(1), 'retain': Decimal(1), 'withdrawn': Decimal(1),
+                  'publicity': Decimal('.9'), 'retest': Decimal('.9')}.get(mode)
+        if mode == 'parcel' and failures >= 2:
+            factor = Decimal(1) - Decimal('.1') * min(7, failures-1)
+        if mode == 'running':
+            valid = last.get('outcome') == 'Sold' and bool(basis.get('contract'))
+        else:
+            valid = (bool(basis.get('workbook')) and
+                     (last.get('outcome') == 'Withdrawn' if mode == 'withdrawn' else last.get('outcome') in ('Rejected', 'No Bids')) and
+                     (mode not in ('parcel','retest') or failures >= 2) and (mode != 'retain' or failures == 1))
+        base = _amount(basis.get('base'))
+        return bool(valid and rule == 'automatic_'+str(mode) and base and base > 0 and factor is not None
+                    and base == _amount(result.get('base')) and factor == _amount(result.get('multiplier')))
     if rule == 'workbook_continuation':
         return _continuation_basis(lot, auctions, inputs, result)
     base, factor = _amount(result.get('base')), _amount(result.get('multiplier'))
@@ -168,6 +186,10 @@ def verify(record, scheduled=None, history=None, workbook=None, today=None):
     else:
         check('history_coverage', 'warn', f'Collect IREPS auction history through {target.isoformat()} to check later results.')
 
+    if record.get('automatic_issue'):
+        check('calculation', 'fail', record['automatic_issue'])
+        return {'status': 'blocked', 'revision': record['revision'], 'checks': checks}
+
     if not inputs.get('identity_verified'):
         check('asset_identity', 'fail', 'Verify that every earlier lot and contract belongs to this exact asset and scope.')
     else:
@@ -196,8 +218,10 @@ def verify(record, scheduled=None, history=None, workbook=None, today=None):
     missing_viewers = sum(bool(a.get('bid_details_unavailable')) for a in sold)
     if missing_viewers:
         check('bid_refresh', 'warn', f'{missing_viewers} sold outcome(s) have no catalogue bid-detail link. Previously sourced rates are retained; verify the accepted rate and awardee separately.')
-    sold_complete = all(_amount(a.get('bid_rate')) is not None and _amount(a.get('bid_rate')) > 0 and a.get('awardee') and a.get('rate_unit') == lot.get('rate_unit') for a in sold)
+    signed_basis = inputs.get('automatic', {}).get('mode') == 'running'
+    sold_complete = signed_basis or all(_amount(a.get('bid_rate')) is not None and _amount(a.get('bid_rate')) > 0 and a.get('awardee') and a.get('rate_unit') == lot.get('rate_unit') for a in sold)
     check('bid_and_lar', 'pass' if sold_complete else 'fail',
+          'The signed agreement supplies the current LAR and comparable rate unit.' if signed_basis else
           f'{len(sold)} sold outcomes include accepted bid rate, awardee and comparable unit.' if sold_complete else 'Sold outcomes need an accepted bid rate/LAR, awardee and matching rate unit.')
     rejected = [a for a in auctions if a.get('outcome') == 'Rejected']
     rejected_with_rate = [a for a in rejected if a.get('bid_rate') not in (None, '')]

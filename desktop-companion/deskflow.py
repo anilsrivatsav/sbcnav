@@ -14,6 +14,7 @@ from rp.verifier import verify
 from rp.history_refresh import refresh_start, retry_connection
 from rp.workbook_sync import read_rows, preserve_excel_value
 from rp.history_library import HistoryLibrary, POLICY_VERSION, fingerprint
+from rp.automatic import calculate_draft, draft_inputs, family_for, scope as pricing_scope
 import re, base64
 from decimal import Decimal
 from contextlib import contextmanager
@@ -95,6 +96,8 @@ def parse_day(value):
 
 
 def short_justification(result, inputs=None):
+    if not result.get('ready'):return ''
+    if result.get('rule','').startswith('automatic_'):return result['justification']
     continuation = (inputs or {}).get('continuation') or {}
     if result.get('ready') and continuation.get('mode') == 'parcel_previous':
         dates = ' & '.join(datetime.fromisoformat(day).strftime('%d.%m.%Y') for day in continuation['failed_dates'])
@@ -104,7 +107,6 @@ def short_justification(result, inputs=None):
         percent = format(factor.normalize(), 'f')
         base = Decimal(result['base'])
         return f'Continue the reviewed working at {percent}% of Rs {base:,.2f}; withdrawn auctions excluded.'
-    if not result.get('ready'):return result.get('missing', '')
     amount=lambda value:format(Decimal(str(value or 0)), ',.2f')
     base=amount(result.get('base'));value=amount(result.get('rp'))
     descriptions={
@@ -117,10 +119,22 @@ def short_justification(result, inputs=None):
         'publicity_failure':f'Failed publicity auction. Previous RP Rs {base} reduced by 10%.',
         'parcel_reduction':f'Original parcel benchmark Rs {base} multiplied by {result.get("multiplier")}.',
         'non_commencement':'Non-commencement: higher of previous RP and verified distinct second-bidder rate adopted.',
+        'amenity_market':f'Important amenity: sourced rejected bid Rs {base} exceeds 60% of previous RP and was adopted.',
+        'parcel_market':f'Sourced parcel bid Rs {base} exceeds 50% of previous RP after two failed attempts and was adopted.',
         'shop_market':f'Reviewed market bid Rs {base} adopted.',
         'new_publicity':f'Sourced publicity benchmark Rs {base} adopted.',
         'food_truck':f'Reviewed food-truck benchmark adopted subject to the recorded minimum.'}
-    return descriptions.get(result.get('rule'),result.get('justification',''))+f' Proposed RP Rs {value}.'
+    explanation = descriptions.get(result.get('rule'))
+    if not explanation:
+        note = result.get('justification','').strip()
+        return note if len(note) <= 300 else ''
+    return explanation+f' Proposed RP Rs {value}.'
+
+
+def displayed_workbook_remark(value):
+    note = re.split(r'\bDeskflow update:', str(value or ''), maxsplit=1, flags=re.I)[0].strip()
+    if re.match(r'^(?:RP|Value) pending\s*:', note, re.I):return ''
+    return note if len(note) <= 300 else note[:299].rstrip()+'…'
 
 class Deskflow:
     def library(self):
@@ -178,12 +192,24 @@ class Deskflow:
             merged[identity]=row
         auctions=sorted(merged.values(),key=lambda a:(a.get('date',''),a.get('catalogue','')))
         contract=c[-1] if c else {};inputs=i[-1] if i else {}
-        revision=hashlib.sha256(json.dumps([lot,auctions,contract,inputs],sort_keys=True).encode()).hexdigest()
-        record={'key':key,'revision':revision,'lot':lot,'auctions':auctions,'contract':contract,'inputs':inputs,
-                'result':self.result(lot,auctions,contract,inputs),'conditions':review(contract)}
-        record['proposal']=self.library().proposal(key,revision,record['result'])
         scheduled=self.store.evidence('__workspace__','scheduled_snapshot')
         history=self.store.evidence('__workspace__','history_snapshot')
+        automatic_issue = ''
+        history_for_display = merged
+        if not inputs and not contract and scheduled and scheduled[-1].get('automatic_rp'):
+            auctions, inputs, automatic_issue = self.historical_draft(lot, auctions, history[-1] if history else {})
+            history_for_display = {**merged, **{(a.get('date'),a.get('catalogue'),a.get('previous_lot') or a.get('lot')):a for a in auctions}}
+        revision=hashlib.sha256(json.dumps([lot,auctions,contract,inputs,automatic_issue],sort_keys=True).encode()).hexdigest()
+        if automatic_issue:
+            result=asdict(Result(False,missing=automatic_issue))
+        elif inputs.get('automatic'):
+            result=asdict(calculate_draft(lot,auctions,inputs))
+        else:
+            result=self.result(lot,auctions,contract,inputs)
+        record={'key':key,'revision':revision,'lot':lot,'auctions':auctions,'contract':contract,'inputs':inputs,
+                'result':result,'conditions':review(contract),'history_for_display':list(history_for_display.values())}
+        if automatic_issue:record['automatic_issue']=automatic_issue
+        record['proposal']=self.library().proposal(key,revision,record['result'])
         written=self.store.evidence(key,'workbook_write')
         workbook=dict(written[-1]) if written else None
         if workbook and workbook.get('workbook'):
@@ -200,6 +226,56 @@ class Deskflow:
         record['verification']=verify(record,scheduled[-1] if scheduled else None,
                                       history[-1] if history else None,workbook)
         return record
+
+    def historical_draft(self,lot,auctions,history):
+        asset=pricing_scope(lot).get('asset')
+        candidates={(row.get('date'),row.get('catalogue'),row.get('lot')):row for row in auctions}
+        if asset:
+            for row in self.library().auctions_for(lot,asset):
+                candidates.setdefault((row['date'],row['catalogue'],row['lot']),row)
+        candidates=sorted(candidates.values(),key=lambda row:(row.get('date',''),row.get('catalogue','')),reverse=True)
+        rows=[]
+        if asset:
+            for name in {row['lot'] for row in candidates if row.get('lot')}:
+                rows.extend(self.library().search_workbooks(name,100))
+        cached=self.store.evidence('__workspace__','automatic_agreements')
+        inputs, matched, issue=draft_inputs(lot,candidates,rows,cached[-1]['rows'] if cached else [],history,datetime.now(IST).date().isoformat())
+        return (matched if inputs else auctions),inputs,issue
+
+    def collect_pricing_agreements(self, reader, rows, through, owned_pages):
+        from rp.direct_evidence import agreement_fields, official
+        assets={pricing_scope(lot).get('asset') for _,lot in self.store.current_lots()}
+        assets.discard(None)
+        agreements=[]
+        for item in rows:
+            raw=item['raw']
+            if self.cancelled.is_set():break
+            if (raw.get('Asset Id','').strip().upper() not in assets or
+                    item['fields'].get('status')!='Running' or item['fields'].get('end','')<through):
+                continue
+            contract=raw['Contract No.']
+            self.state.update(message=f'Reading the signed agreement for {contract}…')
+            page=reader.context.new_page();owned_pages.append(page);reader.page=page
+            try:
+                reader.navigate('Contracts')
+                reader.search('---All---',start='01/01/2000',end=date.fromisoformat(through).strftime('%d/%m/%Y'),contract=contract)
+                found=[row['cells'] for row in reader.page_rows('contracts') if row['cells'][0].strip()==contract]
+                link=page.locator('a[title="Contract"]')
+                if len(found)!=1 or link.count()!=1:continue
+                if tuple(found[0][:8])!=tuple(raw[key] for key in ('Contract No.','Contract Date','Contractor','Category','Asset Id','CP Start','CP End','Status')):
+                    continue
+                with page.expect_navigation(wait_until='load',timeout=15000):link.click(timeout=15000)
+                if not official(page.url):continue
+                fields=agreement_fields(page.locator('body').inner_text(timeout=15000),contract)
+                agreements.append({'contract':contract,'listing':raw,'fields':fields,'source':page.url})
+            except (ValueError, TimeoutError):
+                continue
+            except Exception as exc:
+                from playwright.sync_api import TimeoutError as PlaywrightTimeout
+                if not isinstance(exc,PlaywrightTimeout):raise
+            finally:
+                if not page.is_closed():page.close()
+        self.store.save_evidence('__workspace__','automatic_agreements',{'rows':agreements,'through':through})
 
     def snapshot(self):
         updater_busy=self.updater.snapshot()['busy']
@@ -224,7 +300,7 @@ class Deskflow:
         for key,lot in self.store.current_lots():
             record=self.detail(key);contract=record['contract'];result=record['result']
             history=[]
-            for auction in sorted(record['auctions'],key=lambda item:item.get('date',''),reverse=True):
+            for auction in sorted(record.get('history_for_display',record['auctions']),key=lambda item:item.get('date',''),reverse=True):
                 if auction.get('date','')>=lot.get('start',''):
                     continue
                 # These rows were collected under the same IREPS lot number. Keep
@@ -253,7 +329,8 @@ class Deskflow:
                          'station':lot.get('station',''),'train':lot.get('train',''),
                          'catalogue':lot.get('catalogue',''),'details':lot.get('description',''),
                          'rate_unit':lot.get('rate_unit',''),'value':workbook['value'] if workbook else result.get('rp') if result.get('ready') else None,
-                         'justification':(workbook['notes'] or short_justification(result,record['inputs'])) if workbook else short_justification(result,record['inputs']),
+                         'justification':displayed_workbook_remark(workbook['notes']) if workbook and workbook.get('raw_value') else short_justification(result,record['inputs']),
+                         'missing_evidence':result.get('missing',''),
                          'workbook_source':workbook,
                          'calculation_notes':public_text(result.get('justification','')),
                          'rule':result.get('rule',''),'history':history,'verification':record['verification'],
@@ -368,16 +445,21 @@ class Deskflow:
                     cs={re.match('[A-Z]+',c.get('r'))[0]:c for c in row}
                     identity=(_text(cs.get(lotcol),ss),_text(cs.get(catcol),ss))
                     if identity[0]:identities.setdefault(identity,set()).add(group)
-        batches={g:[] for g in SPECS};keys_by_group={g:[] for g in SPECS};ready_keys=set();ready=0;pending=[];revisions={}
+        batches={g:[] for g in SPECS};keys_by_group={g:[] for g in SPECS};ready_keys=set();automatic_keys=set();ready=0;pending=[];revisions={}
         for key,lot in self.store.current_lots():
             record=self.detail(key);revisions[key]=record['revision'];inputs=dict(record['inputs'])
-            family=inputs.get('family') or ('Parcel' if lot.get('category','').startswith('Parcel') else 'Catering / MPS' if any(v in lot.get('category','') for v in ('Catering','Multipurpose')) else 'Food truck' if 'food truck' in lot.get('description','').lower() else 'Parking / Pay & Use')
+            family=inputs.get('family') or family_for(lot)
             inputs['family']=family
             matches=identities.get((lot['lot'],lot.get('catalogue','')),set())
             if len(matches)>1:raise ValueError('The same lot and catalogue appear in multiple workbooks; resolve the duplicate before updating.')
             group=next(iter(matches)) if matches else family_group(family)
             result=Result(**record['result'])
-            if result.ready and record['proposal']['status'] not in ('reviewed','saved'):
+            automatic=bool(result.ready and inputs.get('automatic'))
+            if automatic:
+                blocking=next((check['message'] for check in record['verification']['checks']
+                               if check['state']=='fail' or check['state']=='warn' and check['code'] in ('scheduled_freshness','history_coverage')),None)
+                if blocking:result=Result(False,missing=blocking)
+            elif result.ready and record['proposal']['status'] not in ('reviewed','saved'):
                 result=Result(False,missing='Proposed value is calculated. Review its working and justification before replacing the workbook value.')
             existing=existing_rows.get((lot['lot'],lot.get('catalogue','')))
             if existing and existing.get('ambiguous'):raise ValueError('Multiple workbook rows match this current lot and catalogue: '+lot['lot'])
@@ -385,21 +467,33 @@ class Deskflow:
             saved_digest=saved[-1].get('digest') if saved and saved[-1].get('ready') else None
             reviewed_digest=record['proposal'].get('workbook_digests',{}).get(group)
             explicit_review=record['proposal']['status']=='reviewed' and reviewed_digest==current_digests[group]
-            if preserve_excel_value(existing,result,saved_digest,current_digests[group]) and not explicit_review:
+            note_only=False
+            if automatic and result.ready and existing and existing.get('raw_value') and not explicit_review:
+                try:same_price=number(existing['raw_value']).quantize(Decimal('.01'))==number(result.rp)
+                except ValueError:same_price=False
+                if same_price:
+                    note_only=True
+                else:
+                    result=Result(False,missing=f'Existing workbook RP differs from the automatic draft of Rs {result.rp}. Review the evidence before replacing it.')
+            elif preserve_excel_value(existing,result,saved_digest,current_digests[group]) and not explicit_review:
                 result=Result(False,missing='Existing Excel value and working retained. Review the website proposal before replacing a manually saved workbook value.')
             if result.ready:
                 result.justification=short_justification(asdict(result),inputs)
+                prior_note=str((existing or {}).get('notes') or '').strip()
+                if note_only and 0 < len(prior_note) <= 300 and displayed_workbook_remark(prior_note)==prior_note:
+                    result.justification=prior_note
                 if not 0 < len(result.justification) <= 300:
                     result=Result(False,missing='Review the IREPS justification. It must contain 1 to 300 characters.')
             if result.ready:
                 ready+=1;ready_keys.add(key)
+                if automatic:automatic_keys.add(key)
             else:
                 pending.append({'lot':lot['lot'],'reason':public_text(result.missing)})
                 if ready_only:continue
                 result.missing=public_text(result.missing)
             keys_by_group[group].append(key)
             events=record['auctions']
-            batches[group].append({'lot':lot,'inputs':inputs,'contract':record['contract'],'last':max(events,key=lambda a:a['date']) if events else {},'result':result})
+            batches[group].append({'lot':lot,'inputs':inputs,'contract':record['contract'],'last':max(events,key=lambda a:a['date']) if events else {},'result':result,'note_only':note_only})
         if not revisions:raise ValueError('No current pending lots were collected. No workbook was changed.')
         staged=[];saved=[]
         try:
@@ -415,10 +509,10 @@ class Deskflow:
                 preview.check_lock()
                 if digest(preview.path)!=preview.original_hash:raise ValueError('A workbook changed during calculation; retry the update.')
             for preview in staged:
-                if not preview.changes:continue
-                backup=preview.commit();saved.append({'workbook':str(preview.path),'backup':backup,'changes':len(preview.changes)})
-                self._workbook_digests.pop(preview.path,None)
-                with self.store.connect() as c:self.store.log(c,'excel_saved',saved[-1])
+                if preview.changes:
+                    backup=preview.commit();saved.append({'workbook':str(preview.path),'backup':backup,'changes':len(preview.changes)})
+                    self._workbook_digests.pop(preview.path,None)
+                    with self.store.connect() as c:self.store.log(c,'excel_saved',saved[-1])
                 group=next(group for group,path in targets.items() if path==preview.path)
                 saved_digest=digest(preview.path)
                 for key in keys_by_group[group]:
@@ -426,7 +520,8 @@ class Deskflow:
                         'ready':key in ready_keys,'workbook':str(preview.path),'digest':saved_digest})
                     if key in ready_keys:
                         proposal=self.detail(key)['proposal']
-                        self.library().mark_saved(key,proposal['revision'])
+                        if key in automatic_keys:self.library().mark_automatic_saved(key,proposal['revision'])
+                        else:self.library().mark_saved(key,proposal['revision'])
             report={'saved':saved,'calculated':ready,'pending':pending,'at':datetime.now().isoformat()}
             self.store.save_evidence('__workspace__','workbook_update',report)
             message=f'{len(saved)} local workbooks saved with backups. {ready} values calculated.'
@@ -624,6 +719,8 @@ class Deskflow:
                     merged={r['raw'].get('Contract No.'):r for r in old.get('rows',[])}
                     merged.update({r['raw'].get('Contract No.'):r for r in rows})
                     self.store.save_evidence('__workspace__','web_contract_candidates',{'rows':list(merged.values()),'from_date':min(start,old.get('from_date',start)),'to_date':end,'warnings':reader.warnings,'complete':not reader.warnings})
+                    if self.state.get('workflow',{}).get('stage')=='contracts':
+                        self.collect_pricing_agreements(reader,list(merged.values()),end,owned_pages)
                     self.state.update(phase='complete',message=f'{len(rows)} contract candidates collected. Verify the exact asset before using a candidate.',error=None)
                     try:page.close()
                     except Exception:pass
@@ -636,15 +733,26 @@ class Deskflow:
                 if action in ('collect','schedule-pdf'):
                     job.update(all_scheduled=True, stable_ids=True, scheduled_only=True,
                                from_date=datetime.now(IST).date().isoformat(), to_date='2099-12-31')
+                    if action=='collect':job['pricing_scope']=True
                 if action=='workbook-history':job['metadata_only']=True
                 if action=='history':
                     plan=self.library().history_plan(end)
-                    enrichment=self.library().bid_enrichment_plan([lot for _,lot in self.store.current_lots()])
+                    lots=[lot for _,lot in self.store.current_lots()]
+                    enrichment=self.library().bid_enrichment_plan(lots)
                     start=min(start,enrichment['from_date'] or start)
+                    assets=set();force=set()
+                    for lot in lots:
+                        asset=pricing_scope(lot).get('asset')
+                        if not asset:continue
+                        assets.add(asset)
+                        for row in self.library().auctions_for(lot,asset):
+                            if not pricing_scope(row) and row['date']<=end:
+                                start=min(start,row['date']);force.add(row.get('source_catalogue_id') or row['catalogue'])
                     library_scan=self.library().start_scan(start,end)
                     job.update(library=True,known_catalogues=plan['known_catalogues'],refresh_after=plan['refresh_after'],
                                from_date=start,detail_lots=enrichment['detail_lots'],
-                               force_catalogues=sorted(set(plan['force_catalogues']+enrichment['force_catalogues'])))
+                               pricing_scope=True,pricing_assets=sorted(assets),pricing_lots=sorted(lot['lot'].upper() for lot in lots if pricing_scope(lot)),
+                               force_catalogues=sorted(set(plan['force_catalogues']+enrichment['force_catalogues'])|force))
                 checkpoint_path=None
                 if action=='history' and not job.get('library'):
                     identity={k:v for k,v in job.items() if k!='id'}
@@ -694,7 +802,7 @@ class Deskflow:
                     ids=[self.store.save_lot(row) for row in pending]
                     self.store.save_evidence('__workspace__','scheduled_snapshot',
                         {'ids': ids, 'complete': True, 'count': len(pending),
-                         'collected_at': checked_at.isoformat(), 'scope': {'source': 'IREPS auction scheduler scan'}})
+                         'automatic_rp':action=='collect', 'collected_at': checked_at.isoformat(), 'scope': {'source': 'IREPS auction scheduler scan'}})
                     if action=='collect':
                         self.state.update(phase='complete', message=f'{len(pending)} of {len(schedule)} upcoming SBC lots are pending reserve price.', error=None)
                         return
@@ -772,9 +880,10 @@ class Deskflow:
                 group=family_group(record['inputs'].get('family'))
                 target=WorkbookSelection(self.userdir/'workbooks.json').target('D:/ANIL/UK',group)
                 previous=self.store.evidence(record['key'],'auction')
-                result=calculate(record['lot'],previous,record['contract'],record['inputs'])
                 if not record['result'].get('ready'):raise ValueError('Complete the missing evidence and save the calculation before writing this row.')
-                result.justification=public_text(result.justification)
+                result=Result(**record['result'])
+                result.justification=short_justification(record['result'],record['inputs'])
+                if not 0 < len(result.justification) <= 300:raise ValueError('The IREPS justification must contain 1 to 300 characters.')
                 item={'lot':record['lot'],'inputs':record['inputs'],'contract':record['contract'],'last':max(previous,key=lambda a:a['date']) if previous else {},'result':result}
                 for old in self.previews.values():old[2].close()
                 self.previews.clear()
@@ -785,7 +894,7 @@ class Deskflow:
             for key,_ in self.store.current_lots():
                 r=self.detail(key);lot,c,events,inputs=r['lot'],r['contract'],r['auctions'],r['inputs'];result=r['result'];ready=result.get('ready')
                 last=max(events,key=lambda a:a['date']) if events else {};sold=[a for a in events if a['outcome']=='Sold'];s=max(sold,key=lambda a:a['date']) if sold else {}
-                values=[lot.get('start'),inputs.get('family',''),lot['lot'],lot.get('station',''),lot.get('rate_unit',''),float(result['rp']) if ready else None,public_text(result.get('justification') or result.get('missing')),float(result['base']) if ready else None,float(result['multiplier']) if ready else None,'Proposed value ready' if ready else 'Pending evidence',last.get('date',''),last.get('outcome',''),s.get('bid_rate',''),s.get('awardee',''),c.get('status',''),c.get('award_date',''),c.get('start',''),c.get('end',''),c.get('closed',''),lot.get('catalogue',''),public_text(inputs.get('benchmark_source','')+'; '+lot.get('source','')),'2026-10-17']
+                values=[lot.get('start'),inputs.get('family',''),lot['lot'],lot.get('station',''),lot.get('rate_unit',''),float(result['rp']) if ready else None,public_text(short_justification(result,inputs)),float(result['base']) if ready else None,float(result['multiplier']) if ready else None,'Proposed value ready' if ready else 'Pending evidence: '+public_text(result.get('missing','')),last.get('date',''),last.get('outcome',''),s.get('bid_rate',''),s.get('awardee',''),c.get('status',''),c.get('award_date',''),c.get('start',''),c.get('end',''),c.get('closed',''),lot.get('catalogue',''),public_text(inputs.get('benchmark_source','')+'; '+lot.get('source','')),'2026-10-17']
                 rows.append({'values':values,'formula':result.get('formula','') if ready else '', 'expected':result.get('rp','')})
             folder=self.userdir/'Reviews';folder.mkdir(exist_ok=True)
             output=folder/('Deskflow-value-review-'+datetime.now().strftime('%Y%m%d-%H%M%S')+'.xlsx')

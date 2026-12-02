@@ -34,6 +34,54 @@ let source=fs.readFileSync(new URL('./reader.js',import.meta.url),'utf8');
 source=source.slice(source.indexOf('async function run('),source.indexOf('async function discover('));
 const sandbox={chrome,setTimeout,URL,console,api:async(path,data)=>{if(path==='progress')lastReport=data;if(path==='progress')process.stdout.write(JSON.stringify({type:'progress',message:data.message,report:data,checkpoint:data.checkpoint})+'\n');if(path==='catalogue')process.stdout.write(JSON.stringify({type:'catalogue',...data})+'\n');return{cancelled:false};}};
 vm.createContext(sandbox);vm.runInContext(source,sandbox);
+sandbox.readPricingScope=async(tab,lot)=>{
+  const parent=get(tab);
+  const links=parent.locator('a[title="View Lot Details"]');
+  const matches=await links.evaluateAll((links,lot)=>links.flatMap((link,index)=>
+    link.closest('tr')?.cells[1]?.innerText.split('(')[0].trim()===lot?[index]:[]),lot);
+  if(matches.length!==1)return {issue:'Exact lot-detail link unavailable'};
+  const link=links.nth(matches[0]);
+  let child;
+  try{
+    // Some lot links use href="#" alongside the popup handler. Avoid adding a
+    // fragment entry to the catalogue page's history before returning to results.
+    await link.evaluate(element=>{
+      if(element.getAttribute('href')?.startsWith('#'))element.addEventListener('click',e=>e.preventDefault(),{once:true});
+    });
+    [child]=await Promise.all([parent.waitForEvent('popup',{timeout:8000}),link.click({timeout:8000})]);
+    await child.waitForURL(/^https:\/\/(?:www\.)?ireps\.gov\.in\//,{waitUntil:'domcontentloaded',timeout:10000});
+    return await child.evaluate(lot=>{
+      const fields=new Map();
+      for(const row of document.querySelectorAll('tr')){
+        if(row.querySelector('table'))continue;
+        for(let i=0;i<row.cells.length-1;i+=2){
+          const key=row.cells[i].innerText.trim().toLowerCase();
+          const value=row.cells[i+1].innerText.replace(/\s+/g,' ').trim();
+          if(key)fields.set(key,value);
+        }
+      }
+      const get=(label)=>fields.get(label)||'';
+      if(get('lot no').toLowerCase()!==lot.toLowerCase())return {issue:'Lot detail did not name the requested lot'};
+      const documents=new Set();let documents_unreadable=false;
+      for(const link of document.querySelectorAll('a')){
+        const handler=link.getAttribute('onclick')||'';
+        const path=handler.match(/['"](\/ireps\/upload\/leaseAuction\/[^'"?#]+)['"]/i)?.[1];
+        if(path)documents.add(path);
+        else if(/\.(?:pdf|docx?|xlsx?|zip)$/i.test(link.innerText.trim()))documents_unreadable=true;
+      }
+      return {source:location.href,lot,asset:get('asset code').split(' ')[0].toUpperCase(),
+        category:get('lot category/sub category'),description:get('lot description'),location:get('lot location'),
+        duration:get('contract duration'),unit:get('rate unit'),trips:get('total trips / working days'),
+        start:get('cp start date'),end:get('cp end date'),
+        escalation:['escalation clause applicable','escalation charges (%)','escalation clause applicable after'].map(k=>get(k).toLowerCase()),
+        priority:get('whether right to first refusal (rofr) applicable ?').toLowerCase(),
+        instructions:get('special instruction (for asset)'),documents:[...documents].sort(),documents_unreadable};
+    },lot);
+  }catch(error){
+    if(error.name==='TimeoutError')return {issue:'Lot-detail reader timed out'};
+    throw error;
+  }finally{if(child && !child.isClosed())await child.close();}
+};
 // The IREPS viewer submits a form into a popup. A real locator click preserves
 // that form submission; intercepting window.open loses its POST payload.
 sandbox.acceptedBid=async(tab,lot)=>{
