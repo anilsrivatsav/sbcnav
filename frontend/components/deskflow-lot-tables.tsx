@@ -210,12 +210,25 @@ export function indexHistory(rows: LotRow[]) {
 const action = 'cursor-pointer rounded font-semibold text-emerald-800 underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-700';
 const cell = 'border-b border-slate-200 px-3 py-3 align-top';
 
+function shortNote(note?: string) {
+  const text = note?.split(/\r?\n\s*Deskflow update:/i, 1)[0]?.trim() || '';
+  if (/^(?:RP|Value) pending\s*:/i.test(text)) return '';
+  return text.length <= NOTE_PREVIEW_LIMIT ? text : text.slice(0, NOTE_PREVIEW_LIMIT - 1).trimEnd() + '…';
+}
+
 function RowCells({ row, onExpand, expanded }: { row: LotRow; onExpand: () => void; expanded: boolean }) {
   const saved = recorded(row.working?.value) ? row.working : row.saved;
   const proposed = row.proposed;
   const showSaved = recorded(saved?.value);
   const showProposed = recorded(proposed?.value) && (!showSaved || amount(saved!.value!) !== amount(proposed!.value!));
-  const notes = [...new Set([row.working?.note, row.saved?.note, proposed?.note].filter(Boolean))];
+  const savedNote = shortNote(saved?.note);
+  const proposedNote = shortNote(proposed?.note);
+  const note = showSaved
+    ? savedNote || (recorded(proposed?.value) && !showProposed ? proposedNote : '')
+    : showProposed ? proposedNote : '';
+  const pendingReason = row.upcoming && !showSaved && !showProposed
+    ? (row.working?.note || row.saved?.note)?.match(/^(?:RP|Value) pending\s*:\s*([^\r\n]+)/i)?.[1] || row.schedule?.reasons?.[0]
+    : undefined;
 
   return <>
     <td className={cell}>{row.category || '—'}</td>
@@ -230,14 +243,15 @@ function RowCells({ row, onExpand, expanded }: { row: LotRow; onExpand: () => vo
       <span className="whitespace-nowrap">{displayDate(row.date)}</span>
       {row.time && <small className="block">{labelTime(row.time)} IST</small>}
       {row.status && <small className="mt-1 block text-slate-600">{row.status}</small>}
+      {pendingReason && <small className="mt-1 block text-amber-900">{pendingReason}</small>}
     </td>
     <td className={`${cell} min-w-24`}>{showSaved || showProposed ? <details>
       <summary className={action}>Show RP</summary>
       {showSaved && <p className="mt-2"><small className="block">Workbook</small>{amount(saved!.value!)} <small>{saved?.unit}</small></p>}
       {showProposed && <p className="mt-2"><small className="block">Proposed</small>{amount(proposed!.value!)} <small>{proposed?.unit}</small></p>}
-    </details> : '—'}</td>
+    </details> : row.upcoming ? 'Pending evidence' : '—'}</td>
     <td className={`${cell} min-w-44 whitespace-pre-line break-words text-xs leading-5`}>
-      {notes.length ? notes.map(note => <p key={note} className="mb-2 last:mb-0">{note}</p>) : '—'}
+      {note || '—'}
     </td>
   </>;
 }
@@ -246,20 +260,6 @@ function TableHead({ labels = columns }: { labels?: string[] }) {
   return <thead className="bg-slate-100 text-xs font-semibold text-slate-700">
     <tr>{labels.map(column => <th key={column} scope="col" className="px-3 py-2.5 text-left">{column}</th>)}</tr>
   </thead>;
-}
-
-function RelatedNote({ note }: { note?: string }) {
-  const text = note?.trim();
-  if (!text) return '—';
-  if (text.length <= NOTE_PREVIEW_LIMIT) return text;
-
-  return <details className="group">
-    <summary className="cursor-pointer">
-      <span className="group-open:hidden">{text.slice(0, NOTE_PREVIEW_LIMIT - 1).trimEnd()}… </span>
-      <span className={action}>Full note</span>
-    </summary>
-    <p className="mt-1">{text}</p>
-  </details>;
 }
 
 function RelatedHistory({ row, index }: { row: LotRow; index: Map<string, LotRow[]> }) {
@@ -286,7 +286,7 @@ function RelatedHistory({ row, index }: { row: LotRow; index: Map<string, LotRow
                 <p className="mt-1 tabular-nums">{amount(value)} {price.unit && <small className="block">{price.unit}</small>}</p>
               </details>
             </td>
-            <td className={`${cell} min-w-44 whitespace-pre-line break-words text-xs leading-5`}><RelatedNote note={price.note} /></td>
+            <td className={`${cell} min-w-44 whitespace-pre-line break-words text-xs leading-5`}>{shortNote(price.note) || '—'}</td>
           </tr>)}</tbody>
         </table>
       </div>
