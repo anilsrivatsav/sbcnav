@@ -22,12 +22,12 @@ export function DeskflowUpdater({workflow, progress, archive, working, queued, s
   workflow?:DeskflowUpdate; progress?:UpdateStatus; archive?:UpdateStatus; working:boolean; queued:boolean; start:()=>void;
 }) {
   const activeWorkflow=queued?undefined:workflow;
-  const noLots=activeWorkflow?.lot_count===0&&activeWorkflow.stage==="done";
   const outcome=activeWorkflow?.outcome||(!queued&&activeWorkflow?
     archive?.phase==="error"||progress?.phase==="error"?"error":
     archive?.phase==="stopped"||progress?.phase==="stopped"?"stopped":
     activeWorkflow.stage==="done"&&!archive?.busy&&archive?.phase==="complete"?"complete":undefined:undefined);
   const complete=outcome==="complete";
+  const noLots=complete&&activeWorkflow?.lot_count===0;
   const failed=outcome==="error";
   const stopped=outcome==="stopped";
   const running=Boolean(progress?.busy&&activeWorkflow&&!outcome);

@@ -38,7 +38,7 @@ export function Deskflow(){
     setQueued(pending=>pending&&(data.progress.busy||data.progress.workflow?.started_at!==pending.startedAt||
       (data.progress.error&&data.progress.error!==pending.error))?null:pending);
   },[]);
-  useEffect(()=>{if(!queued)return;const timer=setTimeout(()=>setQueued(null),25000);return()=>clearTimeout(timer);},[queued]);
+  useEffect(()=>{if(!queued)return;const timer=setTimeout(()=>setQueued(null),90000);return()=>clearTimeout(timer);},[queued]);
   const fetchSoftwareUpdate=useCallback(async(accessToken:string)=>{
     const response=await fetch(`${LOCAL}/software-update`,{headers:{Authorization:`Bearer ${accessToken}`},cache:"no-store",signal:AbortSignal.timeout(8000)});
     setSoftwareUpdate(await deskflowResponse<SoftwareUpdate>(response,"Desktop update status could not be checked."));setSoftwareError("");
@@ -54,7 +54,8 @@ export function Deskflow(){
   }catch(e){setError(deskflowError(e,"Unable to unlock Deskflow."));}finally{setBusy(false);}}
   async function collect(action:WorkflowAction) {setBusy(true);setError("");try{
     const response=await fetch(`${LOCAL}/${action}`,{method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${token}`},body:"{}",signal:AbortSignal.timeout(10000)});
-    await deskflowResponse(response,"Command could not start.");
+    // The relay already has a command to acknowledge. Keep watching its status.
+    if(action!=="sync-workbooks"||response.status!==409)await deskflowResponse(response,"Command could not start.");
     if(action==="sync-workbooks")setQueued({startedAt:overview?.progress.workflow?.started_at,error:overview?.progress.error});
     await fetchOverview(token);
   }catch(e){setError(deskflowError(e,"Command could not start."));}finally{setBusy(false);}}
