@@ -200,11 +200,15 @@ def review_status(review, auction_at, as_of, archived=False):
     return 'pending', ['Resolve outstanding evidence in Deskflow.']
 
 
-def list_lots(session, published, month, now, rp_pending=False):
+def list_lots(session, published, month, now, rp_pending=False, history=False):
     published = published or {}
     now = now.astimezone(IST)
     current = _unique(published.get('lots') or [])
-    if month:
+    if history:
+        records = session.scalars(select(AuctionLotHistory).where(
+            AuctionLotHistory.auction_at <= now
+        )).all()
+    elif month:
         start = date.fromisoformat(month + '-01')
         end = (start.replace(day=28) + timedelta(days=4)).replace(day=1)
         records = session.scalars(select(AuctionLotHistory).where(
@@ -220,7 +224,7 @@ def list_lots(session, published, month, now, rp_pending=False):
         published_lot = current.get((row.catalogue, row.lot))
         published_schedule = _schedule(published_lot) if published_lot else None
         is_current = bool(published_schedule and _at(published_schedule['start']) == auction_at and auction_at > now)
-        if not month and not is_current:
+        if not (month or history) and not is_current:
             continue
         ireps_status = (published_lot or {}).get('ireps_status') or ''
         if rp_pending:

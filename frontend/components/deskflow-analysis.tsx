@@ -2,8 +2,10 @@
 
 import {useEffect,useMemo,useState} from "react";
 import {DeskflowReview,type ReviewLot} from "./deskflow-review";
+import {useAuctionLots} from "./deskflow-auction-lots";
+import {buildLotRows,indexHistory,LotCard} from "./deskflow-lot-tables";
 
-type Scope={areas:number[];parcel_types:string[];train:string;station?:string;parking?:boolean;scope_conflict?:boolean;description:string};
+export type Scope={areas:number[];parcel_types:string[];train:string;station?:string;parking?:boolean;scope_conflict?:boolean;description:string};
 type Working={id:string;lot:string;date:string;description:string;category:string;catalogue:string;rate_unit:string;value:number|null;justification:string;formula:string;file:string;sheet:string;row:number;cell:string;scope:Scope};
 type Event={date:string;lot:string;catalogue:string;description:string;category:string;outcome:string;bid_rate?:string|number;bid_value?:string|number;rate_unit?:string;awardee?:string;source?:string;bid_source?:string;bid_details_unavailable?:string;scope:Scope};
 type Scheduled={date:string;lot:string;catalogue:string;description:string;category:string;rate_unit?:string;status:string;source?:string;scope:Scope};
@@ -12,11 +14,10 @@ type Reference={id:string;file:string;sheet:string;row:number;date?:string;value
 export type Asset={id:string;lot:string;description:string;category:string;events:Event[];workings:Working[];contracts:Contract[];scheduled:Scheduled[];references?:Reference[];scope?:Scope;search:string};
 export type AnalysisLibrary={assets:Asset[];coverage:{history:{to_date?:string;verified_at?:string};contracts:{collected_at?:string;complete?:boolean;warnings?:string[]};agreement_count:number}};
 type Packed={revision:string;encoding:string;data:string};
-export type CurrentLot=ReviewLot&{key:string;asset:string;lot:string;date:string;catalogue:string;category:string;details:string;value:number|string|null;justification:string;rule:string;calculation_notes?:string;workbook_source?:{value:number|null;notes:string;file:string;sheet:string;row:number};verification?:{checks:{code:string;state:string;message:string}[]}};
+export type CurrentLot=ReviewLot&{key:string;asset:string;lot:string;date:string;catalogue:string;category:string;subcategory?:string;station?:string;train?:string;auctionSchedule?:{date:string}|null;details:string;value:number|string|null;justification:string;rule:string;calculation_notes?:string;workbook_source?:{value:number|null;notes:string;file:string;sheet:string;row:number};verification?:{checks:{code:string;state:string;message:string}[]}};
 const code=(s:string)=>s.toUpperCase().replace(/[^A-Z0-9]/g,"");
 const date=(s?:string)=>!s?"Date not recorded":/^\d{4}-\d{2}-\d{2}/.test(s)?s.slice(0,10).split("-").reverse().join("-"):s;
 const money=(v?:string|number|null)=>v==null||v===""?"Value not recorded":Number.isFinite(Number(String(v).replaceAll(",","")))?`₹${Number(String(v).replaceAll(",","")).toLocaleString("en-IN",{maximumFractionDigits:2})}`:String(v);
-const text=(s:string)=>s.toUpperCase().replace(/[^A-Z0-9]/g,"");
 const clean=(s?:string)=>String(s||"").replace(/\bRP\b/g,"proposed value");
 const panel="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6";
 function Source({url,label="IREPS source"}:{url?:string;label?:string}){try{const u=new URL(url||"");if(u.protocol!=="https:"||!["ireps.gov.in","www.ireps.gov.in"].includes(u.hostname))return null;return <a href={u.href} target="_blank" rel="noreferrer" className="text-xs text-emerald-800 underline">{label}</a>;}catch{return null;}}
@@ -26,42 +27,68 @@ export function compareScope(current?:Scope,previous?:Scope){
   if(current.scope_conflict||previous.scope_conflict)return {same:false,label:"Compartment descriptions conflict — verify FSLR / RSLR / VP"};
   if(current.parcel_types.length&&previous.parcel_types.length&&current.parcel_types.join()!==previous.parcel_types.join())return {same:false,label:`Different compartment: ${previous.parcel_types.join(" / ")} → ${current.parcel_types.join(" / ")}`};
   if(current.areas.length&&previous.areas.length&&current.areas.join()!==previous.areas.join())return {same:false,label:`Area changed: ${previous.areas.join(" + ")} → ${current.areas.join(" + ")} m²`};
-  if(text(current.description)&&text(current.description)===text(previous.description))return {same:true,label:"Description and recorded scope match"};
+  if(code(current.description)&&code(current.description)===code(previous.description))return {same:true,label:"Description and recorded scope match"};
   return {same:false,label:current.areas.length&&previous.areas.length?"Same recorded area; location and scope need comparison":"Description differs or area is unstated; check exact scope"};
 }
 function scopeText(s?:Scope){return [s?.parcel_types.join(" / "),s?.areas.length?`${s.areas.join(" + ")} m²`:"",s?.train?`Train ${s.train}`:""].filter(Boolean).join(" · ");}
 
-export function DeskflowAnalysis({packed,lots,query,category,reviewFilter,token,disabled,onChanged,onCategories}:{packed?:Packed;lots:CurrentLot[];query:string;category:string;reviewFilter:string;token:string;disabled:boolean;onChanged:()=>void;onCategories?:(items:string[])=>void}){
-  const [library,setLibrary]=useState<AnalysisLibrary>();const [loadError,setLoadError]=useState("");const [selected,setSelected]=useState("");
-  useEffect(()=>{setSelected("");},[query,category,reviewFilter]);
-  useEffect(()=>{if(!packed)return;let active=true;setLoadError("");void(async()=>{
-    if(packed.encoding!=="deflate-base64")throw Error("Unsupported evidence library format.");
-    const bytes=Uint8Array.from(atob(packed.data),c=>c.charCodeAt(0));
-    const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate"));
-    const data=JSON.parse(await new Response(stream).text()) as AnalysisLibrary;
-    if(!Array.isArray(data.assets))throw Error("Asset evidence did not load correctly.");if(active){setLibrary(data);onCategories?.([...new Set(data.assets.filter(a=>a.events.length||a.scheduled.length||a.id.startsWith("REF:")).map(a=>a.category).filter(Boolean))].sort());}
-  })().catch(e=>{if(active)setLoadError(String(e.message||e));});return()=>{active=false;};},[packed?.revision]); // Decode only a changed source snapshot.
-  const current=useMemo(()=>new Map(lots.map(l=>[code(l.lot),l])),[lots]);
-  const assets=useMemo(()=>{
-    const all=new Map((library?.assets||[]).map(a=>[a.id,a]));
-    for(const l of lots)if(!all.has(code(l.lot)))all.set(code(l.lot),{id:code(l.lot),lot:l.lot,description:l.asset||l.details,category:l.category,events:[],workings:[],contracts:[],scheduled:[],search:[l.lot,l.asset,l.details,l.category].join(" ").toLowerCase()});
-    const words=query.toLowerCase().split(/\s+/).filter(Boolean);
-    return [...all.values()].filter(a=>words.every(w=>a.search.includes(w))&&(!category||a.category===category||current.get(a.id)?.category===category)&&(reviewFilter==="all"||current.get(a.id)?.proposal?.status===reviewFilter)).sort((a,b)=>Number(current.has(b.id))-Number(current.has(a.id))||(b.scheduled[0]?.date||b.events[0]?.date||b.workings[0]?.date||"").localeCompare(a.scheduled[0]?.date||a.events[0]?.date||a.workings[0]?.date||""));
-  },[library,lots,current,query,category,reviewFilter]);
-  const asset=(selected?assets.find(a=>a.id===selected)||library?.assets.find(a=>a.id===selected):undefined)||assets[0];
-  const related=useMemo(()=>asset?(library?.assets||[]).filter(a=>a.id!==asset.id&&((asset.scope?.train&&a.scope?.train===asset.scope.train)||(asset.scope?.parking&&a.scope?.parking&&asset.scope.station&&a.scope.station===asset.scope.station)||(asset.lot.replace(/[- ](?:20)?\d{2}(?:[- ]\d+)?$/," ").trim()===a.lot.replace(/[- ](?:20)?\d{2}(?:[- ]\d+)?$/," ").trim()))):[],[asset,library]);
-  return <section aria-label="Asset analysis" className="space-y-4">
-    <div className="flex flex-wrap items-center justify-between gap-2 text-sm"><p><b>{assets.length.toLocaleString("en-IN")}</b> matching assets · workbook history and IREPS together</p><p className="text-xs text-slate-500">Auction history through {date(library?.coverage.history.to_date)}</p></div>
-    {loadError&&<p role="alert" className="rounded-xl bg-red-50 p-4 text-sm text-red-800">Evidence library could not be opened: {loadError}. Previously loaded evidence is retained.</p>}
-    {!packed&&<p className="rounded-xl bg-amber-50 p-4 text-sm text-amber-900">Connecting the combined evidence library from the desktop. Current lots remain available below.</p>}
-    {!asset?<p className={panel}>No asset matches these filters. Try the train number, station or a shorter lot code.</p>:<div className="grid items-start gap-5 lg:grid-cols-[260px_minmax(0,1fr)]">
-      <nav aria-label="Matching assets" className="max-h-[35vh] space-y-2 overflow-y-auto lg:sticky lg:top-4 lg:max-h-[80vh]">{assets.slice(0,200).map(a=><button key={a.id} onClick={()=>setSelected(a.id)} aria-pressed={asset.id===a.id} className={`w-full rounded-xl border p-3 text-left ${asset.id===a.id?"border-emerald-600 bg-emerald-50 ring-1 ring-emerald-600":"border-slate-200 bg-white hover:border-emerald-400"}`}><span className="block break-words text-sm font-semibold">{a.lot}</span><span className="mt-1 line-clamp-2 block text-xs text-slate-600">{a.description}</span><span className="mt-2 block text-xs font-medium text-emerald-800">{scopeText(a.scope)||a.category}</span><span className="mt-1 block text-xs text-slate-500">{a.events.length} auctions · {a.workings.length} workings{current.has(a.id)?" · Current lot":""}</span></button>)}{assets.length>200&&<p className="p-2 text-xs text-slate-500">Showing the first 200 assets. Narrow your search to find another.</p>}</nav>
-      <AssetPanel key={asset.id} asset={asset} related={related} current={current.get(asset.id)} token={token} disabled={disabled} onChanged={onChanged} onSelect={setSelected}/>
-    </div>}
-  </section>;
+export function DeskflowAnalysis({packed,lots,reviewFilter,token,disabled,onChanged}:{packed?:Packed;lots:CurrentLot[];reviewFilter:string;token:string;disabled:boolean;onChanged:()=>void}){
+  const [library,setLibrary]=useState<AnalysisLibrary>();
+  const [loadError,setLoadError]=useState("");
+  const upcoming=useAuctionLots(token);
+  const archived=useAuctionLots(token,true);
+
+  useEffect(()=>{
+    if(!packed)return;
+    let active=true;
+    setLoadError("");
+    void(async()=>{
+      if(packed.encoding!=="deflate-base64")throw Error("Unsupported evidence library format.");
+      const bytes=Uint8Array.from(atob(packed.data),c=>c.charCodeAt(0));
+      const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate"));
+      const data=JSON.parse(await new Response(stream).text()) as AnalysisLibrary;
+      if(!Array.isArray(data.assets))throw Error("Asset evidence did not load correctly.");
+      if(active)setLibrary(data);
+    })().catch(error=>{if(active)setLoadError(String(error.message||error));});
+    return()=>{active=false;};
+  },[packed?.revision]); // Decode only a changed source snapshot.
+
+  const today=new Date().toLocaleDateString("sv-SE",{timeZone:"Asia/Kolkata"});
+  const assets=useMemo(()=>new Map(library?.assets.map(asset=>[asset.id,asset])),[library]);
+  const rows=useMemo(()=>buildLotRows(library?.assets||[],lots,upcoming.data?.lots,archived.data?.lots||[],today),
+    [library,lots,upcoming.data?.lots,archived.data?.lots,today]);
+  const history=useMemo(()=>indexHistory(rows.past),[rows.past]);
+
+  const renderEvidence:Parameters<typeof LotCard>[0]["renderEvidence"]=row=>{
+    const asset=assets.get(row.assetId);
+    const context=asset||{id:row.assetId,lot:row.lot,description:row.description||"",category:row.category,
+      events:[],workings:[],contracts:[],scheduled:[],search:""};
+    return <>
+      {Boolean(row.schedule?.reasons.length)&&<ul className="mb-3 list-disc space-y-1 rounded-lg bg-amber-50 py-3 pl-7 pr-3 text-sm text-amber-900">
+        {row.schedule?.reasons.map(reason=><li key={reason}>{reason}</li>)}
+      </ul>}
+      {Boolean(row.schedule?.events?.length)&&<details className="mb-3 rounded-lg border border-slate-200 bg-white p-3 text-sm">
+        <summary className="cursor-pointer font-semibold">Schedule and review activity</summary>
+        <ul className="mt-2 space-y-2">{row.schedule?.events?.slice().reverse().map((event,index)=><li key={index}>
+          {date(event.at)} · {event.kind==="schedule" ? `Schedule recorded for ${date(event.data.start)}` :
+            `Review recorded${event.data.proposal?.status ? ` · ${event.data.proposal.status.replaceAll("_"," ")}` : ""}`}
+        </li>)}</ul>
+      </details>}
+      <AssetPanel asset={context} current={row.current} token={token} disabled={disabled} onChanged={onChanged}/>
+    </>;
+  };
+
+  return <div className="space-y-4">
+    <LotCard title="Upcoming lots" rows={rows.upcoming} index={history} filter={reviewFilter}
+      pending={!upcoming.data&&!upcoming.error} error={upcoming.error}
+      empty={upcoming.data?.checked_at?"No upcoming lots in the latest IREPS schedule.":"Update from IREPS to load upcoming lots."} renderEvidence={renderEvidence}/>
+    <LotCard title="Old data" rows={rows.past} index={history} pending={(!archived.data&&!archived.error)||Boolean(packed&&!library&&!loadError)}
+      error={[archived.error,loadError&&`Workbook and IREPS evidence could not be opened. ${loadError}`].filter(Boolean).join(" ")}
+      empty="No old lots or workbook records are available." renderEvidence={renderEvidence}/>
+  </div>;
 }
 
-function AssetPanel({asset:a,related,current:l,token,disabled,onChanged,onSelect}:{asset:Asset;related:Asset[];current?:CurrentLot;token:string;disabled:boolean;onChanged:()=>void;onSelect:(id:string)=>void}){
+function AssetPanel({asset:a,current:l,token,disabled,onChanged}:{asset:Asset;current?:CurrentLot;token:string;disabled:boolean;onChanged:()=>void}){
   const today=new Date().toLocaleDateString("sv-SE",{timeZone:"Asia/Kolkata"});
   const [expanded,setExpanded]=useState(false);
   const anchor=l?.date?.slice(0,10)||today;
@@ -98,7 +125,6 @@ function AssetPanel({asset:a,related,current:l,token,disabled,onChanged,onSelect
         <div className="mt-3 flex gap-4"><Source url={e?.source}/><Source url={e?.bid_source} label="Bid viewer"/></div>
       </li>;
     })}</ol>{entries.length>12&&<button className="mt-4 text-sm font-semibold text-emerald-800 underline" onClick={()=>setExpanded(!expanded)}>{expanded?"Show recent history":`Show all ${entries.length} dated records`}</button>}{!entries.length&&<p className="mt-4 text-sm text-slate-500">No dated auction or workbook row is linked to this exact lot code.</p>}</section>
-    {!!related.length&&<section className={panel}><h3 className="font-bold">Related lots · compare scope before using a rate</h3><p className="mt-1 text-xs text-slate-500">These share a train number, parking station or lot-code stem. They are separate assets until their scope is established.</p><div className="mt-3 space-y-2">{related.slice(0,30).map(r=><div key={r.id} className="rounded-lg border border-slate-200 p-3 text-sm"><button onClick={()=>onSelect(r.id)} className="break-words font-semibold text-emerald-800 underline">{r.lot}</button><p className="mt-1">{scopeText(r.scope)} · {compareScope(a.scope,r.scope).label}</p><p className="mt-1 text-xs text-slate-500">{r.description}</p></div>)}</div></section>}
   </article>;
 }
 function Metric({label,value,detail}:{label:string;value:string;detail?:string}){return <div className="rounded-xl border border-slate-200 bg-white p-4"><h3 className="text-xs font-medium text-slate-500">{label}</h3><p className="mt-2 break-words text-sm font-bold leading-6">{value}</p>{detail&&<p className="mt-1 text-xs leading-5 text-slate-500">{detail}</p>}</div>;}

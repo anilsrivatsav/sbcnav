@@ -85,6 +85,18 @@ class AuctionLotReviewTests(unittest.TestCase):
         self.assertEqual(self.read(empty), [])
         self.assertEqual(len(self.read(empty, '2026-11-24T10:00:00+05:30', month='2026-11')), 2)
 
+    def test_full_archive_keeps_multiple_months_and_excludes_future_lots(self):
+        self.sync([LOT], self.review())
+        later = {**LOT, 'catalogue': 'SBC-PRL-1001-27', 'start': '2027-01-04T11:00:00+05:30'}
+        future = {**LOT, 'catalogue': 'SBC-PRL-1002-27', 'start': '2027-02-04T11:00:00+05:30'}
+        published = self.sync([later, future], stamp='2027-01-01T10:00:00+05:30')
+        with Session(self.engine) as session:
+            history = list_lots(session, published, None,
+                                datetime.fromisoformat('2027-01-05T10:00:00+05:30'), history=True)
+        self.assertEqual([lot['catalogue'] for lot in history['lots']], [LOT['catalogue'], later['catalogue']])
+        self.assertEqual(history['lots'][0]['review']['proposal']['value'], '37786')
+        self.assertTrue(history['lots'][0]['events'])
+
     def test_missing_evidence_or_oversized_ireps_text_is_pending(self):
         pending = self.review(verification={'checks': [{'code': 'calculation', 'state': 'fail',
                                                         'message': 'Approved tariff missing.'}]})
