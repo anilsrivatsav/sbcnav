@@ -27,10 +27,12 @@ type LotRow = {
 };
 
 const PAGE_SIZE = 15;
+const RELATED_PAGE_SIZE = 3;
+const NOTE_PREVIEW_LIMIT = 300;
 const NUMBER = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 });
 const columns = ['Category', 'Type', 'Station / train', 'Lot / catalogue', 'Date / status', 'RP', 'Justification'];
 const identity = (text = '') => text.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-const recorded = (value: Price['value']) => value != null && String(value).trim() !== '';
+const recorded = (value: Price['value']): value is string | number => value != null && String(value).trim() !== '';
 const day = (value?: string) => /^\d{4}-\d{2}-\d{2}/.test(value || '') ? value!.slice(0, 10) : value || '';
 const displayDate = (value?: string) => /^\d{4}-\d{2}-\d{2}$/.test(value || '')
   ? value!.split('-').reverse().join('-') : value || '—';
@@ -208,7 +210,7 @@ export function indexHistory(rows: LotRow[]) {
 const action = 'cursor-pointer rounded font-semibold text-emerald-800 underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-700';
 const cell = 'border-b border-slate-200 px-3 py-3 align-top';
 
-function RowCells({ row, onExpand, expanded }: { row: LotRow; onExpand?: () => void; expanded?: boolean }) {
+function RowCells({ row, onExpand, expanded }: { row: LotRow; onExpand: () => void; expanded: boolean }) {
   const saved = recorded(row.working?.value) ? row.working : row.saved;
   const proposed = row.proposed;
   const showSaved = recorded(saved?.value);
@@ -220,7 +222,7 @@ function RowCells({ row, onExpand, expanded }: { row: LotRow; onExpand?: () => v
     <td className={cell}>{lotType(row) || '—'}</td>
     <td className={cell}>{location(row) || '—'}</td>
     <th scope="row" className={`${cell} min-w-44 break-words text-left font-medium`}>
-      {onExpand ? <button type="button" aria-expanded={expanded} className={`${action} text-left`} onClick={onExpand}>{row.lot}</button> : row.lot}
+      <button type="button" aria-expanded={expanded} className={`${action} text-left`} onClick={onExpand}>{row.lot}</button>
       {row.catalogue && <small className="block font-normal text-slate-500">{row.catalogue}</small>}
       {row.description && <span className="mt-1 block whitespace-pre-line text-xs font-normal text-slate-600">{row.description}</span>}
     </th>
@@ -240,29 +242,56 @@ function RowCells({ row, onExpand, expanded }: { row: LotRow; onExpand?: () => v
   </>;
 }
 
-function TableHead() {
+function TableHead({ labels = columns }: { labels?: string[] }) {
   return <thead className="bg-slate-100 text-xs font-semibold text-slate-700">
-    <tr>{columns.map(column => <th key={column} scope="col" className="px-3 py-2.5 text-left">{column}</th>)}</tr>
+    <tr>{labels.map(column => <th key={column} scope="col" className="px-3 py-2.5 text-left">{column}</th>)}</tr>
   </thead>;
 }
 
+function RelatedNote({ note }: { note?: string }) {
+  const text = note?.trim();
+  if (!text) return '—';
+  if (text.length <= NOTE_PREVIEW_LIMIT) return text;
+
+  return <details className="group">
+    <summary className="cursor-pointer">
+      <span className="group-open:hidden">{text.slice(0, NOTE_PREVIEW_LIMIT - 1).trimEnd()}… </span>
+      <span className={action}>Full note</span>
+    </summary>
+    <p className="mt-1">{text}</p>
+  </details>;
+}
+
 function RelatedHistory({ row, index }: { row: LotRow; index: Map<string, LotRow[]> }) {
-  const [limit, setLimit] = useState(PAGE_SIZE);
+  const [limit, setLimit] = useState(RELATED_PAGE_SIZE);
   const related = [...new Set(relatedKeys(row).flatMap(key => index.get(key) || []))]
     .filter(old => old.id !== row.id && (!row.date || !old.date || old.date < row.date))
-    .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+    .flatMap(old => {
+      const price = [old.working, old.saved, old.proposed].find(candidate => recorded(candidate?.value));
+      return price && recorded(price.value) ? [{ old, price, value: price.value }] : [];
+    })
+    .sort((a, b) => (b.old.date || '').localeCompare(a.old.date || ''));
 
   return <div className="mb-3">
     <h3 className="mb-2 font-semibold">Similar old rows for {row.lot}</h3>
     {related.length ? <>
       <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
         <table className="w-full text-sm" aria-label={`Similar old rows for ${row.lot}`}>
-          <TableHead />
-          <tbody>{related.slice(0, limit).map(old => <tr key={old.id}><RowCells row={old} /></tr>)}</tbody>
+          <TableHead labels={['Date', 'RP', 'Justification']} />
+          <tbody>{related.slice(0, limit).map(({ old, price, value }) => <tr key={old.id}>
+            <th scope="row" className={`${cell} w-28 whitespace-nowrap text-left font-medium`}>{displayDate(old.date)}</th>
+            <td className={`${cell} w-32 min-w-24`}>
+              <details>
+                <summary className={action}>Show RP</summary>
+                <p className="mt-1 tabular-nums">{amount(value)} {price.unit && <small className="block">{price.unit}</small>}</p>
+              </details>
+            </td>
+            <td className={`${cell} min-w-44 whitespace-pre-line break-words text-xs leading-5`}><RelatedNote note={price.note} /></td>
+          </tr>)}</tbody>
         </table>
       </div>
-      {limit < related.length && <button type="button" className={`${action} mt-2`} onClick={() => setLimit(limit + PAGE_SIZE)}>Show more history</button>}
-    </> : <p className="text-slate-600">No earlier matching rows found.</p>}
+      {limit < related.length && <button type="button" className={`${action} mt-2`} onClick={() => setLimit(current => current + RELATED_PAGE_SIZE)}>Show more history</button>}
+    </> : <p className="text-slate-600">No earlier matching rows with a recorded RP.</p>}
   </div>;
 }
 
