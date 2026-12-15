@@ -18,6 +18,14 @@ class RefreshTests(unittest.TestCase):
     def plan(self,previous,codes=('A',)):
         return refresh_start(previous,codes,'2023-01-01','2026-10-27')
 
+    def test_catalogue_count_change_gets_bounded_rescan_without_waiving_coverage(self):
+        message='Incomplete catalogue scan: checked 1183 of 1182. Saved evidence is retained.'
+        self.assertTrue(retry_connection(message,0,False))
+        self.assertFalse(retry_connection(message,3,False))
+        self.assertFalse(retry_connection(message,0,True))
+        self.assertFalse(retry_connection('Bid viewer belongs to another lot.',0,False))
+        self.assertFalse(retry_connection('IREPS session expired. Sign in again.',0,False))
+
     def test_verified_same_lots_recheck_thirty_days(self):
         self.assertEqual(self.plan(covered()),'2026-09-27')
 
