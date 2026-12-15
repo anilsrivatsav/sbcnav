@@ -221,7 +221,7 @@ class HistoryLibrary:
                     if value.get(field) in ('', None) and old.get(field) not in ('', None):
                         value[field] = old[field]
                 if not fresh_bid_rows:
-                    for field in ('bid_details_unavailable','bid_viewer_text','bid_viewer_rows'):
+                    for field in ('bid_details_unavailable','bid_details_pending','bid_read_attempts','bid_read_errors','bid_viewer_text','bid_viewer_rows'):
                         if value.get(field) in ('',None) and old.get(field) not in ('',None):value[field]=old[field]
         revision = fingerprint(value)
         raw = encoded(value)
@@ -364,7 +364,8 @@ class HistoryLibrary:
             codes.add(lot['lot'])
             for row in self.auctions_for(lot):
                 codes.add(row['lot'])
-                if row.get('outcome')=='Sold' and not row.get('bid_rate') and not row.get('bid_details_unavailable'):
+                if (row.get('outcome')=='Sold' and not row.get('bid_rate')
+                        and (row.get('bid_details_pending') or not row.get('bid_details_unavailable'))):
                     catalogues.add(row['catalogue']);dates.append(row['date'])
         return {'force_catalogues':sorted(catalogues),'detail_lots':sorted(codes),'from_date':min(dates) if dates else None}
 
