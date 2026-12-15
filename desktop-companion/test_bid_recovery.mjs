@@ -50,4 +50,3 @@ for(const message of ['IREPS session expired. Sign in again before continuing.',
   assert.equal(result.calls,1);assert.equal(result.error?.message,message);
 }
 console.log('PASS: immediate success, recoverable retry, bounded two-attempt failure, explicit missing evidence, no invented rate, and immediate authentication/identity stop.');
-
