@@ -2,12 +2,15 @@ import copy
 import tempfile
 import unittest
 from pathlib import Path
-from rp.automatic import scope, same_scope
+from rp.automatic import scope, same_scope, family_for
 from rp.history_library import HistoryLibrary
 from rp.store import Store
 
 
 class ParcelScopeTests(unittest.TestCase):
+    def test_ireps_advertising_categories_use_publicity_rules(self):
+        for category in ['Advertising - On Station Premise (Digital)', 'Advertisement', 'Publicity']:
+            self.assertEqual(family_for({'category':category}),'Publicity')
     def lot(self):
         lot = '12509-SLR-F1-SMVB-GHY-26-1'
         return dict(lot=lot, category='Parcel-SLR', rate_unit='Per Trip Licensing Fee',

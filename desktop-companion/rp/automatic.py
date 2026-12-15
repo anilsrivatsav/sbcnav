@@ -23,7 +23,7 @@ def family_for(lot):
         return 'Food truck'
     if category.startswith(('parking', 'pay & use', 'pay and use')):
         return 'Parking / Pay & Use'
-    if category.startswith(('publicity', 'advertisement')):
+    if category.startswith(('publicity', 'advertisement', 'advertising')):
         return 'Publicity'
     return 'Shop (case by case)'
 
