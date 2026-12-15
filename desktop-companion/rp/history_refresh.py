@@ -10,7 +10,9 @@ def retry_connection(error, attempt, cancelled):
         'page.goback: timeout', 'page.goto: timeout',
         # Catalogues can enter the closed folder while pagination is in flight.
         # Re-read its count with saved catalogue checkpoints; never waive coverage.
-        'incomplete catalogue scan: checked', 'ireps signed-in controls did not load'))
+        'incomplete catalogue scan: checked', 'ireps signed-in controls did not load',
+        'ireps page did not finish loading', 'ireps auctions menu did not load',
+        'locator.click: timeout', 'execution context was destroyed'))
 
 
 def refresh_start(previous, lot_codes, default_start, end):

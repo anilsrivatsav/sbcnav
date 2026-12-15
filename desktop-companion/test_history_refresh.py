@@ -27,6 +27,10 @@ class RefreshTests(unittest.TestCase):
         self.assertFalse(retry_connection('IREPS session expired. Sign in again.',0,False))
         self.assertTrue(retry_connection('IREPS signed-in controls did not load.',0,False))
         self.assertFalse(retry_connection('IREPS signed-in controls did not load.',3,False))
+        for message in ['IREPS page did not finish loading.', 'Locator.click: Timeout 30000ms exceeded.']:
+            self.assertTrue(retry_connection(message,0,False))
+            self.assertFalse(retry_connection(message,3,False))
+            self.assertFalse(retry_connection(message,0,True))
 
     def test_verified_same_lots_recheck_thirty_days(self):
         self.assertEqual(self.plan(covered()),'2026-09-27')
