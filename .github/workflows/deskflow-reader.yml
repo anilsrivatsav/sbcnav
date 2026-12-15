@@ -22,7 +22,7 @@ jobs:
         with:
           node-version: '22'
       - run: python -m pip install lxml openpyxl
-      - run: python -m unittest test_reader_recovery test_automatic_rp test_history_library test_history_refresh
+      - run: python -m unittest test_reader_recovery test_automatic_rp test_history_library test_history_refresh test_session_home
       - run: node --check rp/collect.mjs
       - run: node test_bid_recovery.mjs
       - run: node test_history_reader.mjs
