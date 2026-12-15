@@ -1,5 +1,5 @@
 import unittest
-from rp.history_refresh import refresh_start, retry_connection
+from rp.history_refresh import refresh_start, retry_connection, retry_read
 
 
 def covered():
@@ -17,6 +17,16 @@ class RefreshTests(unittest.TestCase):
 
     def plan(self,previous,codes=('A',)):
         return refresh_start(previous,codes,'2023-01-01','2026-10-27')
+
+    def test_only_read_stages_retry_transient_navigation_errors(self):
+        error='Page.goto: Timeout 18000ms exceeded.'
+        for action in ('collect','history','contracts','workbook-history','schedule-pdf'):
+            self.assertTrue(retry_read(action,error,0,False))
+            self.assertFalse(retry_read(action,error,3,False))
+            self.assertFalse(retry_read(action,error,0,True))
+            self.assertFalse(retry_read(action,'IREPS session expired.',0,False))
+        for action in ('save','excel-save','submit','unknown'):
+            self.assertFalse(retry_read(action,error,0,False))
 
     def test_catalogue_count_change_gets_bounded_rescan_without_waiving_coverage(self):
         message='Incomplete catalogue scan: checked 1183 of 1182. Saved evidence is retained.'

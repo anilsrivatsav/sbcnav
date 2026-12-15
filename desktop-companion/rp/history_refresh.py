@@ -15,6 +15,10 @@ def retry_connection(error, attempt, cancelled):
         'locator.click: timeout', 'execution context was destroyed'))
 
 
+def retry_read(action, error, attempt, cancelled):
+    return action in ('collect','history','contracts','workbook-history','schedule-pdf') and retry_connection(error,attempt,cancelled)
+
+
 def refresh_start(previous, lot_codes, default_start, end):
     try:
         if not previous or not previous.get('complete') or previous.get('reader_version') != 2:
