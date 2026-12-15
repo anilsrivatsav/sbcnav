@@ -41,7 +41,14 @@ def scope(row):
     details = row.get('lot_details') or {}
     if not official(details.get('source')) or code(details.get('lot')) != code(row.get('lot')):
         return {}
-    if not all(details.get(k) for k in ('asset', 'category', 'description', 'location', 'duration', 'escalation', 'priority')):
+    required = ('asset', 'category', 'description', 'duration', 'escalation', 'priority')
+    # Train parcels identify their route/compartment through the published asset
+    # and description. Their lot pages do not have a station-style location.
+    if family_for(row) != 'Parcel':
+        required += ('location',)
+    elif not positive(details.get('trips')):
+        return {}
+    if not all(details.get(k) for k in required):
         return {}
     if not all(k in details for k in SCOPE_FIELDS) or details.get('documents_unreadable'):
         return {}

@@ -49,7 +49,7 @@ const row={evaluate:async()=>true,locator:()=>({count:async()=>0,click:async()=>
 const parent={locator:()=>({filter:()=>({last:()=>row})})};
 const fixture={sandbox:{},get:()=>parent,context:{pages:()=>[]}};
 vm.createContext(fixture);
-vm.runInContext(collect.slice(collect.indexOf('sandbox.acceptedBid='),collect.indexOf('\ntry{const rows=')),fixture);
+vm.runInContext(collect.slice(collect.indexOf('const acceptedBidOnce='),collect.indexOf('\ntry{const rows=')),fixture);
 const bid=await fixture.sandbox.acceptedBid(1,'L');
 assert.match(bid.bid_details_unavailable,/no bid-detail link/);
 assert.equal(bid.bid_rate,undefined);

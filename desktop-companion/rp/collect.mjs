@@ -84,13 +84,19 @@ sandbox.readPricingScope=async(tab,lot)=>{
 };
 // The IREPS viewer submits a form into a popup. A real locator click preserves
 // that form submission; intercepting window.open loses its POST payload.
-sandbox.acceptedBid=async(tab,lot)=>{
+const acceptedBidOnce=async(tab,lot)=>{
   const parent=get(tab),row=parent.locator('tr').filter({hasText:lot}).last();
   const valid=await row.evaluate((r,lot)=>r.children[1]?.innerText.split('(')[0].trim()===lot&&[...r.children].some(c=>/^Sold\b/i.test(c.innerText.trim())),lot);
   if(!valid)throw Error('The exact sold lot could not be verified.');
-  const viewer=/^https:\/\/www\.ireps\.gov\.in\/epsn\/commAuction\/viewBiddingDetail\.do/;
+  // IREPS serves bid viewers through both its epsn and epsr applications.
+  // Keep the official host and exact endpoint checks for either application.
+  const viewer=/^https:\/\/(?:www\.)?ireps\.gov\.in\/eps(?:n|r)\/commAuction\/viewBiddingDetail\.do(?:[?#]|$)/;
   const before=new Map();
-  for(const candidate of context.pages())if(viewer.test(candidate.url()))before.set(candidate,await candidate.evaluate(()=>performance.timeOrigin));
+  for(const candidate of context.pages())if(viewer.test(candidate.url())){
+    // A closed or navigating old viewer must not stop a new read.
+    try{before.set(candidate,await candidate.evaluate(()=>performance.timeOrigin));}
+    catch{before.set(candidate,null);}
+  }
   const bidLink=row.locator('a[title="View Bid Details"]');
   const linkCount=await bidLink.count();
   if(linkCount===0)return {bid_details_unavailable:'IREPS catalogue shows Sold but exposes no bid-detail link. Verify the accepted rate and awardee separately.'};
@@ -103,10 +109,10 @@ sandbox.acceptedBid=async(tab,lot)=>{
     }
     if(!popup)await new Promise(resolve=>setTimeout(resolve,250));
   }
-  if(!popup)throw Error('The bid viewer did not load a fresh result. Close an old bid viewer and retry.');
+  if(!popup)throw Error('IREPS did not provide a freshly loaded bid viewer. Retry the update; an old viewer is not accepted as fresh evidence.');
   try{
     await popup.waitForLoadState('load');
-    if(!/^https:\/\/www\.ireps\.gov\.in\/epsn\/commAuction\/viewBiddingDetail\.do/.test(popup.url()))throw Error('Unexpected bid viewer.');
+    if(!viewer.test(popup.url()))throw Error('Unexpected bid viewer.');
     return await popup.evaluate(lot=>{
       if(document.querySelector('input[type="password"]'))throw Error('IREPS session expired. Sign in again before continuing.');
       if(![...document.querySelectorAll('select option:checked')].some(o=>o.textContent.trim()===lot))throw Error('Bid viewer belongs to another lot.');
@@ -126,7 +132,25 @@ sandbox.acceptedBid=async(tab,lot)=>{
       return {...raw,bid_details_unavailable:'IREPS shows Sold; its bid viewer does not expose a readable accepted Bid Rate. Verify the rate and awardee separately.',bid_source:popup.url()};
     }
     throw error;
-  }finally{if(!before.has(popup))await popup.close();}
+  }finally{if(!before.has(popup)&&!popup.isClosed())await popup.close().catch(()=>{});}
+};
+// Bid details enrich a verified catalogue outcome. A temporary failure in one
+// viewer must not discard the catalogue scan or be turned into a made-up rate.
+// Retry the read once, then retain the outcome with an explicit evidence gap.
+sandbox.acceptedBid=async(tab,lot)=>{
+  const errors=[];
+  for(let attempt=0;attempt<2;attempt++){
+    try{return await acceptedBidOnce(tab,lot);}
+    catch(error){
+      const message=String(error?.message||error);
+      // Authentication and parent-identity failures require attention immediately.
+      if(/session expired|sign in|exact sold lot could not be verified|ambiguous bid-detail|Only IREPS pages|signed-in collection page/i.test(message))throw error;
+      errors.push(message.split('Call log:')[0].trim().slice(0,500));
+    }
+  }
+  return {bid_details_pending:true,bid_details_unavailable:
+    'Bid details could not be verified after two read attempts. The catalogue outcome is retained; accepted rate and awardee still require verification. '+errors.at(-1),
+    bid_read_attempts:2,bid_read_errors:errors};
 };
 try{const rows=await sandbox.execute(tab,input.job);
  if(input.job.all_scheduled&&!input.job.scheduled_only){

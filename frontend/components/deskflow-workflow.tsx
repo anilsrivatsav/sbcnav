@@ -30,6 +30,7 @@ export function DeskflowUpdater({workflow, progress, archive, working, queued, s
   const noLots=complete&&activeWorkflow?.lot_count===0;
   const failed=outcome==="error";
   const stopped=outcome==="stopped";
+  const resumable=!queued&&(failed||stopped||["error","stopped","interrupted"].includes(progress?.phase||"")||["error","stopped"].includes(archive?.phase||""));
   const running=Boolean(progress?.busy&&activeWorkflow&&!outcome);
   const currentStage=activeWorkflow?.stage==="done"&&running?"archive":activeWorkflow?.stage;
   const steps=noLots?updateSteps.slice(0,2):updateSteps;
@@ -47,9 +48,10 @@ export function DeskflowUpdater({workflow, progress, archive, working, queued, s
           <p className="mt-0.5 text-sm text-slate-600">Refresh IREPS lot details, outcomes and contracts, then check the Excel proposals.</p></div>
       </div>
       <button disabled={working||archive?.busy||queued} onClick={start} className="rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50">
-        {queued?"Update queued…":running?"Update in progress…":archive?.busy?"Checking archive…":"Update Deskflow"}
+        {queued?"Update queued…":running?"Update in progress…":archive?.busy?"Checking archive…":resumable?"Resume update":"Update Deskflow"}
       </button>
     </div>
+    {resumable&&!working&&!archive?.busy&&<p className="mt-2 text-sm text-slate-600">Resume uses saved catalogue history and rechecks current lots and recent decisions. Sign in to IREPS first if your session expired.</p>}
     {(queued||activeWorkflow)&&<div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:p-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm font-semibold">
         <p>{queued?"Update queued":complete?"Update complete":failed?"Update needs attention":stopped?"Update stopped":"Update progress"}</p>
