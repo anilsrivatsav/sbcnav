@@ -5,6 +5,7 @@ from playwright.sync_api import TimeoutError
 from urllib.parse import urljoin, urlparse
 from core import relevant, key, day, contract_terms
 from incremental import invoice_needed
+from session_home import authenticated_home
 
 HOME = 'https://www.ireps.gov.in/epsn/home/showHome.do'
 
@@ -49,7 +50,7 @@ class Ireps:
     def open_home(self):
         # The authenticated controls are checked separately. Waiting for the
         # whole IREPS document can stall on resources unrelated to the search.
-        self.page.goto(HOME, wait_until='commit', timeout=18000)
+        self.page.goto(authenticated_home(self.context, HOME), wait_until='commit', timeout=18000)
 
     def navigate(self, mode):
         self.check()
