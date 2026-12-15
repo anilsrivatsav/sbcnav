@@ -1,7 +1,27 @@
 let busy=false,timer=null,nativeRetryAt=0;
 const api=async(path,data)=>{const{token}=await chrome.storage.local.get('token');if(!token)throw Error('No connection key');const r=await fetch('http://127.0.0.1:8765/'+path,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(data)});if(!r.ok)throw Error('Windows app is not connected');return r.json();};
 async function run(tab,func,args=[]){const result=await chrome.scripting.executeScript({target:{tabId:tab},func,args});if(!result[0])throw Error('IREPS page unavailable');return result[0].result;}
-async function ready(tab,previousStamp=null,requireSigned=true){for(let n=0;n<100;n++){const t=await chrome.tabs.get(tab);if(t.status==='complete'){let info;try{info=await run(tab,()=>({stamp:performance.timeOrigin,complete:document.readyState==='complete',signed:!!document.querySelector('a[href*="/logout.do"]')}));}catch(e){if(!/Execution context was destroyed|frame.*removed/i.test(e.message))throw e;}if(info?.complete&&(previousStamp===null||info.stamp!==previousStamp)){if(requireSigned&&!info.signed)throw Error('IREPS session expired. Sign in in your browser and reconnect; collected records remain saved.');return;}}await new Promise(r=>setTimeout(r,250));}throw Error('IREPS page did not finish loading. Collection stopped rather than reading a stale page.');}
+async function ready(tab,previousStamp=null,requireSigned=true){
+ let missingSignedControls=false;
+ for(let n=0;n<100;n++){
+  const t=await chrome.tabs.get(tab);
+  if(t.status==='complete'){
+   let info;
+   try{info=await run(tab,()=>({stamp:performance.timeOrigin,complete:document.readyState==='complete',
+    signed:!!document.querySelector('a[href*="/logout.do"]'),
+    login:!!document.querySelector('input[type="password"]')||/session\s+(?:has\s+)?expired|login with digital signature/i.test(document.body?.innerText||'')}));}
+   catch(e){if(!/Execution context was destroyed|frame.*removed/i.test(e.message))throw e;}
+   if(info?.complete&&(previousStamp===null||info.stamp!==previousStamp)){
+    if(!requireSigned||info.signed)return;
+    if(info.login)throw Error('IREPS session expired. Sign in in your browser and reconnect; collected records remain saved.');
+    missingSignedControls=true;
+   }
+  }
+  await new Promise(r=>setTimeout(r,250));
+ }
+ if(missingSignedControls)throw Error('IREPS signed-in controls did not load. Retry the read; the browser session has not been cleared.');
+ throw Error('IREPS page did not finish loading. Collection stopped rather than reading a stale page.');
+}
 async function stamp(tab){return run(tab,()=>performance.timeOrigin);}
 async function folder(tab,label,dates={}){
  await ready(tab);

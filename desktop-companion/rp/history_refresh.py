@@ -7,7 +7,10 @@ def retry_connection(error, attempt, cancelled):
     return not cancelled and attempt<3 and any(text in message for text in (
         'target page, context or browser has been closed', 'connection closed',
         'websocket', 'econnreset', 'epipe', 'open updater chrome connection did not respond',
-        'page.goback: timeout', 'page.goto: timeout'))
+        'page.goback: timeout', 'page.goto: timeout',
+        # Catalogues can enter the closed folder while pagination is in flight.
+        # Re-read its count with saved catalogue checkpoints; never waive coverage.
+        'incomplete catalogue scan: checked', 'ireps signed-in controls did not load'))
 
 
 def refresh_start(previous, lot_codes, default_start, end):
