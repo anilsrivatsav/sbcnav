@@ -101,6 +101,12 @@ const acceptedBidOnce=async(tab,lot)=>{
   const linkCount=await bidLink.count();
   if(linkCount===0)return {bid_details_unavailable:'IREPS catalogue shows Sold but exposes no bid-detail link. Verify the accepted rate and awardee separately.'};
   if(linkCount!==1)throw Error('The exact sold lot has ambiguous bid-detail links.');
+  // Preserve the site's POST handler, but do not let href="#" insert an extra
+  // catalogue history entry. Otherwise Back returns to the same document and
+  // the freshness check correctly waits for a navigation that never happened.
+  await bidLink.evaluate(element=>{
+    if(element.getAttribute('href')?.startsWith('#'))element.addEventListener('click',e=>e.preventDefault(),{once:true});
+  });
   await bidLink.click();
   let popup;
   for(let n=0;n<120&&!popup;n++){

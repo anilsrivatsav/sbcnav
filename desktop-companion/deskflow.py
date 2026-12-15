@@ -11,7 +11,7 @@ from rp.rules import Result
 from rp.workbooks import WorkbookSelection, family_group, SPECS
 from rp.review import WorkbookPreview, digest
 from rp.verifier import verify
-from rp.history_refresh import refresh_start, retry_connection
+from rp.history_refresh import refresh_start, retry_connection, retry_read
 from rp.workbook_sync import read_rows, preserve_excel_value
 from rp.history_library import HistoryLibrary, POLICY_VERSION, fingerprint
 from rp.automatic import calculate_draft, draft_inputs, family_for, scope as pricing_scope
@@ -853,7 +853,7 @@ class Deskflow:
                 page=None
         except Exception as exc:
             if library_scan:self.library().scan_progress(library_scan,collection_report or {},interrupted=True)
-            if action=='history' and retry_connection(exc,attempt,self.cancelled.is_set()):
+            if retry_read(action,exc,attempt,self.cancelled.is_set()):
                 self.state.update(phase='reconnecting',message='Browser connection interrupted. Reconnecting to resume the saved history checkpoint…',error=None)
                 if not self.cancelled.wait(2):return self.work(action,start,end,history_base,attempt+1)
             self.state.update(phase='error',error=str(exc).split('Call log:')[0][:1400],message='Collection stopped. Previously saved evidence is retained.')

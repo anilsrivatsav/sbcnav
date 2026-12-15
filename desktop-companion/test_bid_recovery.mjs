@@ -49,4 +49,26 @@ for(const message of ['IREPS session expired. Sign in again before continuing.',
   result=await scenario([new Error(message),valid]);
   assert.equal(result.calls,1);assert.equal(result.error?.message,message);
 }
-console.log('PASS: immediate success, recoverable retry, bounded two-attempt failure, explicit missing evidence, no invented rate, and immediate authentication/identity stop.');
+async function navigationFixture(reused){
+  let opened=reused,stamp=1,listener,posts=0,fragments=0,closed=0;
+  const bidLink={count:async()=>1,evaluate:async fn=>fn({getAttribute:()=> '#',
+    addEventListener:(event,callback,options)=>{assert.equal(event,'click');assert.equal(options.once,true);listener=callback;}}),
+    click:async()=>{posts++;let prevented=false;listener?.({preventDefault:()=>{prevented=true;}});
+      if(!prevented)fragments++;opened=true;stamp++;}};
+  const popup={url:()=> 'https://www.ireps.gov.in/epsr/commAuction/viewBiddingDetail.do',
+    isClosed:()=>false,close:async()=>{closed++;},waitForLoadState:async()=>{},
+    evaluate:async(fn,lot)=>fn.toString().includes('performance.timeOrigin')?
+      fn.toString().includes('ready:')?{stamp,ready:true}:stamp:
+      (assert.equal(lot,'EXACT-LOT'),valid)};
+  const row={evaluate:async()=>true,locator:()=>bidLink};
+  const fixture={sandbox:{},get:()=>({locator:()=>({filter:()=>({last:()=>row})})}),
+    context:{pages:()=>opened?[popup]:[]},setTimeout:callback=>callback()};
+  vm.createContext(fixture);
+  vm.runInContext(source.slice(source.indexOf('const acceptedBidOnce='),end),fixture);
+  assert.equal(await fixture.sandbox.acceptedBid(5,'EXACT-LOT'),valid);
+  assert.equal(posts,1,'Preserve exactly one site POST handler');
+  assert.equal(fragments,0,'Do not add a fragment entry to the parent catalogue history');
+  assert.equal(closed,reused?0:1,'Preserve existing user viewers; close only the new reader popup');
+}
+await navigationFixture(false);await navigationFixture(true);
+console.log('PASS: bid recovery, authentication/identity stops, site POST preservation, clean parent history and owned-popup cleanup.');
