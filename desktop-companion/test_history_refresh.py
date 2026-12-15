@@ -25,6 +25,8 @@ class RefreshTests(unittest.TestCase):
         self.assertFalse(retry_connection(message,0,True))
         self.assertFalse(retry_connection('Bid viewer belongs to another lot.',0,False))
         self.assertFalse(retry_connection('IREPS session expired. Sign in again.',0,False))
+        self.assertTrue(retry_connection('IREPS signed-in controls did not load.',0,False))
+        self.assertFalse(retry_connection('IREPS signed-in controls did not load.',3,False))
 
     def test_verified_same_lots_recheck_thirty_days(self):
         self.assertEqual(self.plan(covered()),'2026-09-27')
