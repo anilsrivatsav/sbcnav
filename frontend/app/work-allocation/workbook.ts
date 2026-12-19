@@ -1,4 +1,4 @@
-export const officers = ["DCM", "ACM - II", "ACM/I", "ACM/III"];
+export const officers = ["DCM", "ACM - II", "ACM/I", "ACM/III", "DRM"];
 export const categories = [
   "Passenger Amenities & Freight",
   "Freight",
@@ -22,6 +22,10 @@ export async function parseWorkbook(file: File) {
   if (file.size > 5000000) throw Error("Choose an Excel workbook under 5 MB.");
   const { default: read } = await import("read-excel-file");
   const rows = await read(file);
+  return parseWorkbookRows(rows);
+}
+
+export function parseWorkbookRows(rows: unknown[][]) {
   const title = String(rows[0]?.[1])
     .trim()
     .match(/^ASSIGNMENT OF WORKS\s*::\s*(\d\d)-(\d\d)-(\d{4})$/i);
@@ -42,6 +46,11 @@ export async function parseWorkbook(file: File) {
     if (!index || row.every((v) => v == null)) continue;
     const serial = String(row[0] ?? "").trim();
     const task = String(row[1] ?? "").trim();
+    if (serial === "DRM" && !task && row.slice(2).every((v) => v == null)) {
+      owner = "DRM";
+      category = "";
+      continue;
+    }
     if (!task || row.slice(2).some((v) => v != null))
       throw Error("Unexpected data in row " + (index + 1));
     if (officers.includes(task)) {
@@ -53,7 +62,7 @@ export async function parseWorkbook(file: File) {
       category = task;
       continue;
     }
-    if (!owner || !category || task.length > 2000 || serial.length > 20)
+    if (!owner || (!category && owner !== "DRM") || task.length > 2000 || serial.length > 20)
       throw Error("Check the heading or text in row " + (index + 1));
     tasks.push({
       owner,
