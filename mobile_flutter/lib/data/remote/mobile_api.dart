@@ -28,13 +28,18 @@ class MobileApi {
 
   final Dio _dio;
 
-  Future<Map<String, dynamic>> cateringUnits() => _request(
-        () => _dio.get('/api/units', queryParameters: {'page_size': 1000}),
+  Future<Map<String, dynamic>> cateringUnits({int page = 1}) => _request(
+        () => _dio.get(
+          '/api/units',
+          queryParameters: {'page': page, 'page_size': 1000},
+        ),
       );
 
-  Future<Map<String, dynamic>> referenceWorks() => _request(
-        () => _dio
-            .get('/api/works/monitoring', queryParameters: {'page_size': 1000}),
+  Future<Map<String, dynamic>> referenceWorks({int page = 1}) => _request(
+        () => _dio.get(
+          '/api/works/monitoring',
+          queryParameters: {'page': page, 'page_size': 1000},
+        ),
       );
 
   Future<Map<String, dynamic>> bootstrap() => _request(
@@ -108,25 +113,29 @@ class MobileApi {
         ),
       );
 
-  Future<Map<String, dynamic>> contractSummary() => _request(
-        () => _dio.get('/api/contracts/summary'),
-      );
+  Future<Map<String, dynamic>> contractSummary() =>
+      _request(() => _dio.get('/api/contracts/summary'));
 
-  Future<Map<String, dynamic>> contracts(
-          {String status = 'all', String? search, int page = 1}) =>
+  Future<Map<String, dynamic>> contracts({
+    String status = 'all',
+    String? search,
+    int page = 1,
+  }) =>
       _request(
-        () => _dio.get('/api/contracts', queryParameters: {
-          'status': status,
-          'page': page,
-          'page_size': 1000,
-          if (search != null && search.trim().isNotEmpty)
-            'search': search.trim(),
-        }),
+        () => _dio.get(
+          '/api/contracts',
+          queryParameters: {
+            'status': status,
+            'page': page,
+            'page_size': 1000,
+            if (search != null && search.trim().isNotEmpty)
+              'search': search.trim(),
+          },
+        ),
       );
 
-  Future<Map<String, dynamic>> contractDetail(int contractId) => _request(
-        () => _dio.get('/api/contracts/$contractId'),
-      );
+  Future<Map<String, dynamic>> contractDetail(int contractId) =>
+      _request(() => _dio.get('/api/contracts/$contractId'));
 
   Future<Map<String, dynamic>> _request(
     Future<Response<dynamic>> Function() operation,

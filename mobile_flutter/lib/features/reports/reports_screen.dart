@@ -1,9 +1,14 @@
+import '../../data/sync/sync_service.dart';
+import '../../data/contract_registry.dart';
+import '../../data/work_status.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../data/local/app_database.dart';
 import '../../core/theme/app_theme.dart';
 import '../../shared/widgets.dart';
+import '../../shared/overview_grid.dart';
+import '../../data/amenities.dart';
 import '../findings/findings_screen.dart';
 import 'report_pdf_export.dart';
 
@@ -49,20 +54,10 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen>
           _first(stationRecord, ['cmi', 'CMI', 'commercial_inspector']);
       final section = _first(row, ['section', 'Section', 'block_section']) ??
           _first(stationRecord, ['section', 'Section', 'block_section']);
-      final abss = _truthy(_first(row, ['abss_flag', 'ABSS']) ??
-          _first(stationRecord, ['abss_flag', 'ABSS']));
-      final contractRows = [
-        ..._list(detail['contracts']),
-        ..._list(detail['commercial_contracts']),
-      ];
-      for (final raw in contractRows) {
-        if (raw is! Map) continue;
-        final item = Map<String, dynamic>.from(raw);
-        item['station_code'] = code;
-        item['station_name'] = name;
-        item['report_group'] = _contractGroup(item);
-        contracts.add(item);
-      }
+      final abss = _truthy(
+        _first(row, ['abss_flag', 'ABSS']) ??
+            _first(stationRecord, ['abss_flag', 'ABSS']),
+      );
       for (final raw in _list(detail['works'])) {
         if (raw is! Map) continue;
         final item = Map<String, dynamic>.from(raw);
@@ -71,12 +66,22 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen>
         item['sr_den'] = srDen;
         item['cmi'] = cmi;
         item['section'] = section;
+        item['status'] = workStatus(item);
         item['report_group'] = _workGroup(item, abss: abss);
         item['work_section'] = _workSection(item);
         item['deletion_recommended'] = _deletionRecommended(item);
         works.add(item);
       }
-      _addAmenities(amenities, code, name, detail['amenities']);
+      for (final item in stationAmenities(detail['amenities'])) {
+        amenities.add({...item, 'station_code': code, 'station_name': name});
+      }
+    }
+    for (final item in [
+      ...await database.cateringUnits(),
+      ...(await database.publicityContracts()).map(publicityDetail),
+    ]) {
+      item['report_group'] = _contractGroup(item);
+      contracts.add(item);
     }
     final globalWorks = await database.portfolioWorks();
     final reportWorks = globalWorks.isEmpty
@@ -85,6 +90,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen>
             final raw = entry.value;
             final item = Map<String, dynamic>.from(raw);
             item['sl_no'] = item['source_sn'] ?? entry.key + 1;
+            item['status'] = workStatus(item);
             item['report_group'] = _workGroup(item);
             item['work_section'] = _workSection(item);
             item['deletion_recommended'] = _deletionRecommended(item);
@@ -101,49 +107,6 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen>
     );
   }
 
-  void _addAmenities(List<Map<String, dynamic>> target, String code,
-      String name, Object? raw) {
-    if (raw is! Map) return;
-    final amenities = Map<String, dynamic>.from(raw);
-    void add(String group, String title, Object? value) {
-      if (value == null ||
-          '$value'.trim().isEmpty ||
-          '$value'.toLowerCase() == 'na') return;
-      target.add({
-        'station_code': code,
-        'station_name': name,
-        'report_group': group,
-        'amenity': title,
-        'details': value
-      });
-    }
-
-    final infra = _map(amenities['infra']);
-    add('Station infrastructure', 'FOB', infra['fob_details']);
-    add('Station infrastructure', 'Shelters', infra['shelter_details']);
-    for (final rawPlatform in _list(amenities['platforms'])) {
-      final platform = _map(rawPlatform);
-      add('Platforms', '${platform['platform'] ?? 'Platform'}',
-          'Length ${platform['length_m'] ?? '-'} m');
-    }
-    final wheelchair = _map(amenities['wheelchairs']);
-    add('Accessibility', 'Wheelchairs', wheelchair['available_good_condition']);
-    final trolley = _map(amenities['trolley']);
-    add('Accessibility', 'Trolley path', trolley['trolley_path']);
-    final access = _map(amenities['pf_extension_status']);
-    add('Accessibility', 'Lifts', access['lift_details']);
-    add('Accessibility', 'Ramps', access['ramp_details']);
-    add('Accessibility', 'Escalators', access['escalator_details']);
-    for (final rawNorm in _list(amenities['norms'])) {
-      final norm = _map(rawNorm);
-      final detail = '${norm['norm'] ?? ''}'.trim();
-      if (detail.isEmpty) continue;
-      final quantity = '${norm['norm_quantity'] ?? ''}'.trim();
-      add('Norms: ${norm['amenity'] ?? 'Other'}', detail,
-          quantity.isEmpty ? 'Norm recorded' : quantity);
-    }
-  }
-
   void _reload() => setState(() => _report = _load());
 
   @override
@@ -154,6 +117,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen>
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(referenceRevisionProvider, (_, __) => _reload());
     return FutureBuilder<_ReportData>(
       future: _report,
       builder: (context, snapshot) {
@@ -167,10 +131,16 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen>
             const Padding(
               padding: EdgeInsets.fromLTRB(AppSpacing.page, AppSpacing.x3,
                   AppSpacing.page, AppSpacing.x1),
-              child: PageHeading(
-                  title: 'Reports',
-                  subtitle:
-                      'Portfolio reports - v1.0.3 - stations, contracts and amenities.'),
+              child: Row(children: [
+                BackButton(),
+                SizedBox(width: 8),
+                Expanded(
+                  child: PageHeading(
+                    title: 'Reports',
+                    subtitle: 'Stations, contracts, works and amenities',
+                  ),
+                ),
+              ]),
             ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: AppSpacing.page),
@@ -178,7 +148,10 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen>
                 padding: const EdgeInsets.all(5),
                 child: TabBar(
                   controller: _tabs,
-                  isScrollable: true,
+                  isScrollable: MediaQuery.sizeOf(context).width <
+                      MediaQuery.textScalerOf(context).scale(12) * 30,
+                  labelPadding: const EdgeInsets.symmetric(horizontal: 5),
+                  labelStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                   tabs: const [
                     Tab(icon: Icon(Icons.dashboard_rounded), text: 'Overview'),
                     Tab(icon: Icon(Icons.handshake_rounded), text: 'Contracts'),
@@ -246,8 +219,7 @@ class _OverviewReport extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final openWorks =
-        data.works.where((row) => !_isComplete(row['status'])).length;
+    final openWorks = data.works.where((row) => !isWorkComplete(row)).length;
     final groups = <String, int>{};
     for (final row in data.contracts)
       groups['${row['report_group']}'] =
@@ -262,30 +234,36 @@ class _OverviewReport extends StatelessWidget {
                 .titleLarge
                 ?.copyWith(fontWeight: FontWeight.w900)),
         const SizedBox(height: 10),
-        Wrap(spacing: 10, runSpacing: 10, children: [
-          _Metric('Stations', data.stations, Icons.train_rounded),
-          _Metric('Contracts', data.contracts.length, Icons.handshake_rounded),
-          _Metric('Amenities', data.amenities.length,
-              Icons.accessibility_new_rounded),
-          _Metric('Works', data.works.length, Icons.construction_rounded),
-          _Metric('Open works', openWorks, Icons.pending_actions_rounded),
+        OverviewGrid(metrics: [
+          OverviewMetric('Stations', data.stations, Icons.train_rounded, AppPalette.royalBlue),
+          OverviewMetric('Amenities', data.amenities.length, Icons.accessibility_new_rounded, AppPalette.cyan),
+          OverviewMetric('Contracts', data.contracts.length, Icons.handshake_rounded, AppPalette.indigo),
+          OverviewMetric('Works', data.works.length, Icons.construction_rounded, AppPalette.amber),
+          OverviewMetric('Open works', openWorks, Icons.pending_actions_rounded, AppPalette.red),
+          OverviewMetric('Completed works', data.works.length - openWorks, Icons.task_alt_rounded, AppPalette.emerald),
         ]),
         const SizedBox(height: AppSpacing.x2),
         NeoPanel(
-          child:
-              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('Contract portfolio',
-                style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
-            const SizedBox(height: 12),
-            for (final entry in groups.entries)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Row(children: [
-                  Expanded(child: Text(entry.key)),
-                  StatusBadge('${entry.value}')
-                ]),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Contract portfolio',
+                style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
               ),
-          ]),
+              const SizedBox(height: 12),
+              for (final entry in groups.entries)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Row(
+                    children: [
+                      Expanded(child: Text(entry.key)),
+                      StatusBadge('${entry.value}'),
+                    ],
+                  ),
+                ),
+            ],
+          ),
         ),
         const SizedBox(height: AppSpacing.x2),
         const NeoPanel(
@@ -294,33 +272,11 @@ class _OverviewReport extends StatelessWidget {
           SizedBox(width: 10),
           Expanded(
               child: Text(
-                  'This report is generated from the latest station data stored offline on this device. Use Sync to refresh PostgreSQL data.'))
+                  'Reports use saved records. Open Settings to refresh data.'))
         ])),
       ],
     );
   }
-}
-
-class _Metric extends StatelessWidget {
-  const _Metric(this.label, this.value, this.icon);
-  final String label;
-  final int value;
-  final IconData icon;
-  @override
-  Widget build(BuildContext context) => SizedBox(
-      width: 145,
-      child: NeoPanel(
-          child:
-              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Icon(icon, color: Theme.of(context).colorScheme.primary),
-        const SizedBox(height: 8),
-        Text('$value',
-            style: Theme.of(context)
-                .textTheme
-                .headlineSmall
-                ?.copyWith(fontWeight: FontWeight.w900)),
-        Text(label)
-      ])));
 }
 
 class _ReportRegister extends StatefulWidget {
@@ -757,11 +713,6 @@ String _label(String value) => value
     .map((part) =>
         part.isEmpty ? part : '${part[0].toUpperCase()}${part.substring(1)}')
     .join(' ');
-bool _isComplete(Object? value) {
-  final text = '$value'.toLowerCase();
-  return text.contains('complete') || text.contains('done');
-}
-
 Object? _first(Map raw, List<String> keys) {
   for (final key in keys) {
     final value = raw[key];

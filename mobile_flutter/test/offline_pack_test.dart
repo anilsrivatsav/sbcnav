@@ -19,6 +19,10 @@ void main() {
     final totals = pack['portfolio_totals'] as Map;
     expect(totals['stations'], 132);
     expect(totals['works'], 150);
+    final publicity = pack['publicity_contracts'] as List;
+    expect(publicity, isNotEmpty);
+    expect(publicity, hasLength(totals['publicity']));
+    expect(publicity.map((row) => row['contract_id']).toSet(), hasLength(publicity.length));
     expect((pack['all_works'] as List).length, 150);
     expect((pack['all_units'] as List).length, 369);
     expect(

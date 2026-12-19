@@ -1,13 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../data/remote/mobile_api.dart';
 import '../../data/local/app_database.dart';
 import '../../data/sync/sync_service.dart';
 import '../../shared/widgets.dart';
 import '../reports/report_pdf_export.dart';
 import 'contract_filters.dart';
-import 'publicity.dart';
 import 'contract_detail_screen.dart';
 
 class ContractsScreen extends ConsumerStatefulWidget {
@@ -42,26 +40,15 @@ class _ContractsScreenState extends ConsumerState<ContractsScreen> {
   }
 
   Future<Map<String, dynamic>> _load() async {
-    final api = ref.read(mobileApiProvider);
     final database = ref.read(databaseProvider);
-    final publicity = _family == 'publicity'
-        ? await ref.refresh(publicityProvider.future)
-        : const <Map>[];
-    final cachedUnits = await database.cateringUnits();
     return {
-      'publicity': publicity,
-      'units': cachedUnits.isNotEmpty || _family == 'publicity'
-          ? cachedUnits
-          : (await api.cateringUnits())['items'] as List? ?? const [],
+      'publicity': await database.publicityContracts(),
+      'units': await database.cateringUnits(),
     };
   }
 
-  Future<void> _refresh() async {
-    if (_family == 'catering') {
-      await ref.read(syncControllerProvider.notifier).refreshFromServer();
-    }
-    if (mounted) setState(() => _future = _load());
-  }
+  Future<void> _refresh() =>
+      ref.read(syncControllerProvider.notifier).refreshFromServer();
 
   void _resetFilters() {
     setState(() {
@@ -146,25 +133,14 @@ class _ContractsScreenState extends ConsumerState<ContractsScreen> {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(18, 20, 18, 32),
             children: [
-              Row(children: [
-                Expanded(
-                    child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                      Text('Contracts',
-                          style: Theme.of(context)
-                              .textTheme
-                              .headlineMedium
-                              ?.copyWith(fontWeight: FontWeight.w800)),
-                      const SizedBox(height: 4),
-                      Text('Catering and publicity contracts',
-                          style: Theme.of(context).textTheme.bodyMedium),
-                    ])),
-                IconButton.filledTonal(
-                    tooltip: 'Refresh contracts',
-                    onPressed: _refresh,
-                    icon: const Icon(Icons.refresh_rounded)),
-              ]),
+              Text('Contracts',
+                  style: Theme.of(context)
+                      .textTheme
+                      .headlineMedium
+                      ?.copyWith(fontWeight: FontWeight.w800)),
+              const SizedBox(height: 4),
+              Text('Catering and publicity contracts',
+                  style: Theme.of(context).textTheme.bodyMedium),
               const SizedBox(height: 14),
               SegmentedButton<String>(
                 segments: [
@@ -316,53 +292,70 @@ class _PublicityFilters extends StatelessWidget {
       .length;
 
   @override
-  Widget build(BuildContext context) => Column(children: [
-        DropdownButtonFormField<String>(
-          key: ValueKey('publicity-status-$status'),
-          initialValue: status,
-          isExpanded: true,
-          decoration: const InputDecoration(labelText: 'Status'),
-          items: ['running', 'completed', 'cancelled', 'all']
-              .map((value) => DropdownMenuItem(
+  Widget build(BuildContext context) => Column(
+        children: [
+          DropdownButtonFormField<String>(
+            key: ValueKey('publicity-status-$status'),
+            initialValue: status,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Status'),
+            items: ['running', 'completed', 'cancelled', 'all']
+                .map(
+                  (value) => DropdownMenuItem(
+                    value: value,
+                    child: Text(
+                      '${_title(value == 'all' ? 'All contracts' : value)} (${_statusCount(value)})',
+                    ),
+                  ),
+                )
+                .toList(),
+            onChanged: (value) => onStatusChanged(value ?? 'running'),
+          ),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<String>(
+            key: ValueKey('publicity-policy-$policy'),
+            initialValue: policy,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Policy'),
+            items: [
+              DropdownMenuItem(
+                value: 'all',
+                child: Text('All policies (${_policyCount('all')})'),
+              ),
+              ...policies.map(
+                (value) => DropdownMenuItem(
+                  value: value,
+                  child: Text('$value (${_policyCount(value)})'),
+                ),
+              ),
+            ],
+            onChanged: (value) => onPolicyChanged(value ?? 'all'),
+          ),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<String>(
+            key: ValueKey('publicity-asset-$asset'),
+            initialValue: asset,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Station / asset'),
+            items: [
+              DropdownMenuItem(
+                value: 'all',
+                child: Text('All stations / assets (${_assetCount('all')})'),
+              ),
+              ...assets.map(
+                (value) => DropdownMenuItem(
                   value: value,
                   child: Text(
-                      '${_title(value == 'all' ? 'All contracts' : value)} (${_statusCount(value)})')))
-              .toList(),
-          onChanged: (value) => onStatusChanged(value ?? 'running'),
-        ),
-        const SizedBox(height: 12),
-        DropdownButtonFormField<String>(
-          key: ValueKey('publicity-policy-$policy'),
-          initialValue: policy,
-          isExpanded: true,
-          decoration: const InputDecoration(labelText: 'Policy'),
-          items: [
-            DropdownMenuItem(
-                value: 'all',
-                child: Text('All policies (${_policyCount('all')})')),
-            ...policies.map((value) => DropdownMenuItem(
-                value: value, child: Text('$value (${_policyCount(value)})'))),
-          ],
-          onChanged: (value) => onPolicyChanged(value ?? 'all'),
-        ),
-        const SizedBox(height: 12),
-        DropdownButtonFormField<String>(
-          key: ValueKey('publicity-asset-$asset'),
-          initialValue: asset,
-          isExpanded: true,
-          decoration: const InputDecoration(labelText: 'Station / asset'),
-          items: [
-            DropdownMenuItem(
-                value: 'all',
-                child: Text('All stations / assets (${_assetCount('all')})')),
-            ...assets.map((value) => DropdownMenuItem(
-                value: value,
-                child: Text('$value (${_assetCount(value)})',
-                    overflow: TextOverflow.ellipsis))),
-          ],
-          onChanged: (value) => onAssetChanged(value ?? 'all'),
-        ),
-      ]);
+                    '$value (${_assetCount(value)})',
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+            ],
+            onChanged: (value) => onAssetChanged(value ?? 'all'),
+          ),
+        ],
+      );
 }
 
 class _CateringFilters extends StatelessWidget {

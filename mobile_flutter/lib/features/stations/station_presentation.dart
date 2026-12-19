@@ -1,3 +1,4 @@
+import '../../data/work_status.dart';
 import 'dart:math' as math;
 
 import 'package:intl/intl.dart';
@@ -443,7 +444,7 @@ List<WorkSummary> buildWorks(List<dynamic> works) {
       key: key,
       name: name,
       cost: cleanText(row['cost']),
-      status: cleanText(row['status'], fallback: 'Status unavailable'),
+      status: workStatus(row),
       progress: progress,
       targetCompletion: cleanText(
         row['tdc'] ?? row['target_completion'],

@@ -30,6 +30,7 @@ class SyncSnapshot {
     this.lastCateringSyncAt,
     this.lastWorksSyncAt,
     this.lastReferenceSyncAt,
+    this.staleRegisters = const [],
     this.offlineCateringUnits = 0,
     this.dataVersion,
     this.message = 'Ready',
@@ -47,6 +48,7 @@ class SyncSnapshot {
   final String? lastCateringSyncAt;
   final String? lastWorksSyncAt;
   final String? lastReferenceSyncAt;
+  final List<String> staleRegisters;
   final int offlineCateringUnits;
   final String? dataVersion;
   final String message;
@@ -80,14 +82,8 @@ class SyncService {
       _downloadReferenceData().whenComplete(() => _referenceDownload = null);
 
   Future<ReferenceSnapshot> _downloadReferenceData() async {
-    final responses = await Future.wait([
-      api.bootstrap(),
-      api.cateringUnits(),
-      api.referenceWorks(),
-    ]);
-    final snapshot = ReferenceSnapshot.fromResponses(
-        responses[0], responses[1], responses[2]);
-    await database.cacheReferenceData(snapshot);
+    final snapshot = await ReferenceSnapshot.download(api);
+    if (snapshot.stale.length < 3) await database.cacheReferenceData(snapshot);
     return snapshot;
   }
 
@@ -267,6 +263,9 @@ class SyncController extends AsyncNotifier<SyncSnapshot> {
   @override
   Future<SyncSnapshot> build() => _snapshot();
 
+  List<String> _stale = const [];
+  Future<void>? _refresh;
+
   Future<SyncSnapshot> _snapshot({
     String message = 'Ready',
     bool busy = false,
@@ -283,6 +282,7 @@ class SyncController extends AsyncNotifier<SyncSnapshot> {
       lastCateringSyncAt: await _database.metadata('last_catering_sync_at'),
       lastWorksSyncAt: await _database.metadata('last_works_sync_at'),
       lastReferenceSyncAt: await _database.metadata('last_reference_sync_at'),
+      staleRegisters: _stale,
       offlineCateringUnits: (await _database.cateringUnits()).length,
       dataVersion: await _database.metadata('data_version'),
       offlineWorks: (await _database.portfolioWorks()).length,
@@ -308,30 +308,45 @@ class SyncController extends AsyncNotifier<SyncSnapshot> {
           );
         },
       );
+      await _updateRegisters();
       return _snapshot(message: 'All station details are available offline');
     });
   }
 
-  /// Refreshes catering and PH-53 works while preserving local inspection work.
-  Future<void> refreshFromServer() async {
-    state = AsyncData(await _snapshot(
-        message: 'Updating catering and works from Oracle...', busy: true));
+  Future<void> refreshFromServer() =>
+      _refresh ??= _refreshFromServer().whenComplete(() => _refresh = null);
+
+  Future<void> _updateRegisters() async {
     try {
       final snapshot = await _sync.refreshReferenceData();
-      ref.read(referenceRevisionProvider.notifier).state++;
-      state = AsyncData(await _snapshot(
-          message:
-              '${snapshot.units.length} catering units and ${snapshot.works.length} works updated from Oracle'));
-    } catch (error) {
-      state = AsyncData(
-          await _snapshot(message: 'Offline · saved data kept. $error'));
+      _stale = snapshot.stale;
+      if (_stale.length < 3) {
+        ref.read(referenceRevisionProvider.notifier).state++;
+      }
+    } catch (_) {
+      _stale = const ['catering', 'works', 'publicity'];
     }
+  }
+
+  Future<void> _refreshFromServer() async {
+    state = AsyncData(
+      await _snapshot(message: 'Updating contracts and works…', busy: true),
+    );
+    await _updateRegisters();
+    state = AsyncData(
+      await _snapshot(
+        message: _stale.isEmpty
+            ? 'Contracts and works updated'
+            : 'Using saved data for ${_stale.join(', ')}',
+      ),
+    );
   }
 
   Future<void> synchronize() async {
     state = const AsyncLoading();
     try {
       final result = await _sync.synchronize();
+      await _updateRegisters();
       state = AsyncData(
         await _snapshot(
           message: result.failed == 0

@@ -1,13 +1,4 @@
-/// Same authoritative source boundary as the Next.js Publicity module.
-bool isPublicityRegistryContract(Map<dynamic, dynamic> row) {
-  final source = row['source'];
-  if (source is! Map) return false;
-  final system = '${source['system'] ?? ''}'.toLowerCase().replaceAll(
-    RegExp(r'[^a-z0-9]'),
-    '',
-  );
-  return system == 'eauction';
-}
+export '../../data/contract_registry.dart' show isPublicityRegistryContract;
 
 String normalizeContractText(Object? value) => '${value ?? ''}'
     .toLowerCase()
@@ -37,10 +28,14 @@ List<String> contractAssetLabels(Map<dynamic, dynamic> row) {
 
 bool _isExpired(Map<dynamic, dynamic> row, DateTime today) {
   final period = row['period'];
-  final end =
-      [if (period is Map) period['end'], row['contract_upto'], row['valid_to']]
-          .map((value) => '${value ?? ''}'.trim())
-          .firstWhere((text) => text.isNotEmpty, orElse: () => '');
+  final end = [
+    if (period is Map) period['end'],
+    row['contract_upto'],
+    row['valid_to'],
+    row['contract_to'],
+  ]
+      .map((value) => '${value ?? ''}'.trim())
+      .firstWhere((text) => text.isNotEmpty, orElse: () => '');
   final match = RegExp(r'^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})').firstMatch(end);
   DateTime? due = DateTime.tryParse(end)?.toLocal();
   if (match != null) {
@@ -121,6 +116,8 @@ bool isAvailableCateringUnit(Map<dynamic, dynamic> row) {
 
 bool isActiveCateringUnit(Map<dynamic, dynamic> row) {
   if (isAvailableCateringUnit(row)) return false;
+  final now = DateTime.now();
+  if (_isExpired(row, DateTime(now.year, now.month, now.day))) return false;
   final status = normalizeContractText(row['unit_status']);
   return !RegExp(
     r'no offers|scheduled|tender|under process|cancelled|not awarded|no train service',

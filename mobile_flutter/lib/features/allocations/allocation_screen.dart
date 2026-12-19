@@ -21,10 +21,17 @@ class AllocationLink extends StatelessWidget {
     padding: const EdgeInsets.all(14),
     child: Row(
       children: [
-        Icon(
-          Icons.assignment_ind_outlined,
-          size: 28,
-          color: Theme.of(context).colorScheme.primary,
+        Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: Theme.of(context).colorScheme.primary.withValues(alpha: .09),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Icon(
+            Icons.assignment_ind_outlined,
+            size: 24,
+            color: Theme.of(context).colorScheme.primary,
+          ),
         ),
         const SizedBox(width: 12),
         Expanded(

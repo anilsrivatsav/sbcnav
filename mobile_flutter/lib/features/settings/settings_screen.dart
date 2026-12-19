@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 
 import '../../core/config.dart';
 import '../../data/local/app_database.dart';
@@ -9,11 +10,13 @@ import 'theme_picker.dart';
 
 class HomeActionsSheet extends ConsumerWidget {
   const HomeActionsSheet({
+    required this.onAssistant,
     required this.onFetchLatest,
     required this.onSync,
     super.key,
   });
 
+  final VoidCallback onAssistant;
   final VoidCallback onFetchLatest;
   final VoidCallback onSync;
 
@@ -25,13 +28,12 @@ class HomeActionsSheet extends ConsumerWidget {
       child: Padding(
         padding: const EdgeInsets.fromLTRB(
             AppSpacing.page, AppSpacing.x2, AppSpacing.page, AppSpacing.x3),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
+        child: ListView(
+          shrinkWrap: true,
           children: [
             const PageHeading(
-              title: 'Rail Inspect',
-              subtitle: 'Profile, appearance and data controls',
+              title: 'SBC NAV',
+              subtitle: 'Profile, settings and tools',
             ),
             const SizedBox(height: AppSpacing.x2),
             _ActionRow(
@@ -46,7 +48,7 @@ class HomeActionsSheet extends ConsumerWidget {
             _ActionRow(
               icon: Icons.tune_rounded,
               title: 'Settings',
-              subtitle: 'Appearance and server connection',
+              subtitle: 'Refresh data, uploads and appearance',
               onTap: () => showGlassBottomSheet<void>(
                 context,
                 builder: (_) => SettingsSheet(
@@ -56,18 +58,19 @@ class HomeActionsSheet extends ConsumerWidget {
               ),
             ),
             _ActionRow(
-              icon: Icons.cloud_download_outlined,
-              title: 'Fetch latest data',
-              subtitle: busy
-                  ? 'Downloading from Oracle...'
-                  : 'Refresh catering and passenger amenity works',
-              onTap: busy ? null : onFetchLatest,
-            ),
-            _ActionRow(
               icon: Icons.cloud_upload_outlined,
               title: 'Sync inspection work',
               subtitle: 'Upload pending notes, photos and inspections',
               onTap: busy ? null : onSync,
+            ),
+            _ActionRow(
+              icon: Icons.auto_awesome_outlined,
+              title: 'AI Assistant',
+              subtitle: 'Ask about stations, contracts and works',
+              onTap: () {
+                Navigator.of(context).pop();
+                onAssistant();
+              },
             ),
           ],
         ),
@@ -87,6 +90,9 @@ class SettingsSheet extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(syncControllerProvider);
     final busy = state.isLoading || state.asData?.value.busy == true;
+    final lastRefresh = DateTime.tryParse(
+      state.asData?.value.lastReferenceSyncAt ?? '',
+    )?.toLocal();
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(
@@ -96,7 +102,7 @@ class SettingsSheet extends ConsumerWidget {
           children: [
             const PageHeading(
                 title: 'Settings',
-                subtitle: 'Control the app and its data connection.'),
+                subtitle: 'SBC NAV · v1.0.8'),
             const SizedBox(height: AppSpacing.x2),
             GlassPanel(
               child: Column(
@@ -109,16 +115,18 @@ class SettingsSheet extends ConsumerWidget {
                       style: Theme.of(context).textTheme.bodySmall),
                   const SizedBox(height: AppSpacing.x2),
                   Text(state.asData?.value.message ?? 'Ready'),
-                  if (state.asData?.value.lastSyncAt != null)
+                  if (lastRefresh != null)
                     Text(
-                        'Last refresh ${shortDate(state.asData!.value.lastSyncAt)}'),
+                      'Last full refresh · ${DateFormat('d MMM y, HH:mm').format(lastRefresh)}',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
                   const SizedBox(height: AppSpacing.x2),
                   AppButton(
                     expand: true,
                     loading: busy,
                     onPressed: busy ? null : onFetchLatest,
                     icon: Icons.cloud_download_rounded,
-                    label: 'Fetch latest from Oracle',
+                    label: 'Refresh data',
                   ),
                   const SizedBox(height: AppSpacing.x1),
                   AppButton(

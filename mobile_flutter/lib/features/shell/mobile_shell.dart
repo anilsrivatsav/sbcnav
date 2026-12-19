@@ -21,23 +21,26 @@ class MobileShell extends ConsumerStatefulWidget {
 
 class _MobileShellState extends ConsumerState<MobileShell>
     with WidgetsBindingObserver {
-  DateTime? _lastRefresh;
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _refreshReference();
+      _refreshReference(force: true);
     });
   }
 
-  void _refreshReference() {
+  void _refreshReference({bool force = false}) {
     if (!mounted) return;
-    final now = DateTime.now();
-    if (_lastRefresh != null && now.difference(_lastRefresh!).inSeconds < 60) {
+    final sync = ref.read(syncControllerProvider).asData?.value;
+    if (sync?.busy == true) return;
+    final last = DateTime.tryParse(sync?.lastReferenceSyncAt ?? '');
+    if (!force &&
+        sync?.staleRegisters.isEmpty == true &&
+        last != null &&
+        DateTime.now().difference(last).inSeconds < 60) {
       return;
     }
-    _lastRefresh = now;
     ref.read(syncControllerProvider.notifier).refreshFromServer();
   }
 
@@ -76,16 +79,6 @@ class _MobileShellState extends ConsumerState<MobileShell>
       icon: Icons.assignment_outlined,
       selectedIcon: Icons.assignment_rounded,
     ),
-    _Destination(
-      label: 'Reports',
-      icon: Icons.bar_chart_outlined,
-      selectedIcon: Icons.bar_chart_rounded,
-    ),
-    _Destination(
-      label: 'AI',
-      icon: Icons.auto_awesome_outlined,
-      selectedIcon: Icons.auto_awesome_rounded,
-    ),
   ];
 
   Future<void> _handleBack(bool didPop) async {
@@ -107,17 +100,36 @@ class _MobileShellState extends ConsumerState<MobileShell>
     if (value == _index) return;
     HapticFeedback.selectionClick();
     setState(() => _index = value);
+    _refreshReference();
+  }
+
+  void _openPage(Widget page) {
+    _refreshReference();
+    Navigator.of(context).push(appRoute<void>(
+      RailBackground(
+        child: Scaffold(
+          backgroundColor: Colors.transparent,
+          body: SafeArea(
+            child: Column(children: [
+              const ReferenceSyncBanner(),
+              Expanded(child: page),
+            ]),
+          ),
+        ),
+      ),
+    ));
   }
 
   @override
   Widget build(BuildContext context) {
     final pages = [
-      TodayScreen(onNavigate: _select),
+      TodayScreen(
+        onReports: () => _openPage(const ReportsScreen()),
+        onAssistant: () => _openPage(const AssistantScreen()),
+      ),
       const StationsScreen(),
       const WorksScreen(),
       const ContractsScreen(),
-      const ReportsScreen(),
-      const AssistantScreen(),
     ];
     return PopScope(
       canPop: false,
@@ -145,17 +157,22 @@ class _MobileShellState extends ConsumerState<MobileShell>
                         const ReferenceSyncBanner(),
                         Expanded(
                             child: AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 240),
-                          switchInCurve: Curves.easeOutCubic,
-                          switchOutCurve: Curves.easeInCubic,
-                          transitionBuilder: (child, animation) =>
-                              FadeTransition(opacity: animation, child: child),
-                          child: KeyedSubtree(
-                            key: ValueKey(_index),
-                            child: pages[_index],
+                              duration: const Duration(milliseconds: 240),
+                              switchInCurve: Curves.easeOutCubic,
+                              switchOutCurve: Curves.easeInCubic,
+                              transitionBuilder: (child, animation) =>
+                                  FadeTransition(
+                                opacity: animation,
+                                child: child,
+                              ),
+                              child: KeyedSubtree(
+                                key: ValueKey(_index),
+                                child: pages[_index],
+                              ),
+                            ),
                           ),
-                        )),
-                      ]),
+                        ],
+                      ),
                     ),
                   ],
                 ),
@@ -203,9 +220,9 @@ class _SoftNavigationBar extends StatelessWidget {
     final dark = Theme.of(context).brightness == Brightness.dark;
     return SafeArea(
       top: false,
-      minimum: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+      minimum: const EdgeInsets.fromLTRB(20, 0, 20, 10),
       child: Container(
-        height: 78,
+        constraints: const BoxConstraints(minHeight: 78),
         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 8),
         decoration: BoxDecoration(
           color: Theme.of(context).colorScheme.surface,
@@ -385,7 +402,6 @@ class _NavItem extends StatelessWidget {
       'Stations' => colors.primary,
       'Inspect' => colors.secondary,
       'Works' => colors.secondary,
-      'Reports' => statusTone('pending'),
       _ => colors.primary,
     };
   }

@@ -60,10 +60,16 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
         AppSpacing.x4,
       ),
       children: [
-        const PageHeading(
-          title: 'AI Assistant',
-          subtitle: 'Ask about stations, works, contracts and inspections.',
-        ),
+        const Row(children: [
+          BackButton(),
+          SizedBox(width: 8),
+          Expanded(
+            child: PageHeading(
+              title: 'AI Assistant',
+              subtitle: 'Ask about stations, works, contracts and inspections.',
+            ),
+          ),
+        ]),
         const SizedBox(height: AppSpacing.x3),
         Container(
           padding: const EdgeInsets.all(16),

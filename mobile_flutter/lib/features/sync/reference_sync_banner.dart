@@ -1,54 +1,41 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../../data/sync/sync_service.dart';
 
+/// Keep the main screens clear unless a register could not be refreshed.
 class ReferenceSyncBanner extends ConsumerWidget {
   const ReferenceSyncBanner({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(syncControllerProvider);
-    final value = state.asData?.value;
-    final busy = state.isLoading || value?.busy == true;
-    final offline = value?.message.startsWith('Offline') == true;
+    final stale = state.asData?.value.staleRegisters ?? const <String>[];
+    if (stale.isEmpty && !state.hasError) return const SizedBox.shrink();
+
+    final colors = Theme.of(context).colorScheme;
     return Material(
-      color: Theme.of(context).colorScheme.surface,
+      color: colors.surface,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        child: Row(children: [
-          Icon(offline ? Icons.cloud_off_outlined : Icons.cloud_done_outlined,
-              size: 19,
-              color: offline ? Colors.orange.shade700 : Colors.teal.shade700),
-          const SizedBox(width: 10),
-          Expanded(
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                Text(
-                    busy
-                        ? 'Updating data…'
-                        : offline
-                            ? 'Saved data · offline'
-                            : 'Station data · available offline',
-                    style: const TextStyle(
-                        fontWeight: FontWeight.w700, fontSize: 12)),
-                Text(
-                    '${value?.offlineCateringUnits ?? 0} catering units · ${value?.offlineWorks ?? 0} works',
-                    style: const TextStyle(fontSize: 12)),
-              ])),
-          if (busy)
-            const SizedBox(
-                width: 20,
-                height: 20,
-                child: CircularProgressIndicator(strokeWidth: 2))
-          else
-            TextButton.icon(
-              onPressed: () =>
-                  ref.read(syncControllerProvider.notifier).refreshFromServer(),
-              icon: const Icon(Icons.sync, size: 17),
-              label: const Text('Refresh data'),
+        child: Row(
+          children: [
+            Icon(
+              Icons.cloud_off_outlined,
+              size: 18,
+              color: Colors.orange.shade700,
             ),
-        ]),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                stale.isEmpty
+                    ? 'Using saved data'
+                    : 'Using saved data for ${stale.join(', ')}',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

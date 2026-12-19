@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../data/local/app_database.dart';
+import '../../data/work_status.dart';
 import '../../data/remote/mobile_api.dart';
 import '../../data/sync/sync_service.dart';
 import '../../shared/widgets.dart';
@@ -58,8 +59,7 @@ class _StationDetailBottomSheetState
     try {
       final detail =
           await ref.read(mobileApiProvider).station360(widget.stationCode);
-      await database.cacheStationDetail(widget.stationCode, detail);
-      return detail;
+      return await database.cacheStationDetail(widget.stationCode, detail);
     } catch (_) {
       final cached = await database.stationDetail(widget.stationCode);
       if (cached != null) return cached;
@@ -67,10 +67,17 @@ class _StationDetailBottomSheetState
     }
   }
 
-  void _refresh() => setState(() => _detail = _load(preferCache: false));
+  void _refresh() {
+    ref.read(syncControllerProvider.notifier).refreshFromServer();
+    setState(() => _detail = _load(preferCache: false));
+  }
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(
+      referenceRevisionProvider,
+      (_, __) => setState(() => _detail = _load()),
+    );
     final height = MediaQuery.sizeOf(context).height * 0.94;
     return Material(
       color: Theme.of(context).colorScheme.surfaceContainerLowest,
@@ -133,8 +140,7 @@ class _Station360ScreenState extends ConsumerState<Station360Screen> {
     try {
       final detail =
           await ref.read(mobileApiProvider).station360(widget.stationCode);
-      await database.cacheStationDetail(widget.stationCode, detail);
-      return detail;
+      return await database.cacheStationDetail(widget.stationCode, detail);
     } catch (_) {
       final cached = await database.stationDetail(widget.stationCode);
       if (cached != null) return cached;
@@ -144,10 +150,17 @@ class _Station360ScreenState extends ConsumerState<Station360Screen> {
     }
   }
 
-  void _refresh() => setState(() => _detail = _load(preferCache: false));
+  void _refresh() {
+    ref.read(syncControllerProvider.notifier).refreshFromServer();
+    setState(() => _detail = _load(preferCache: false));
+  }
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(
+      referenceRevisionProvider,
+      (_, __) => setState(() => _detail = _load()),
+    );
     return Scaffold(
       backgroundColor: Theme.of(context).colorScheme.surfaceContainerLowest,
       body: FutureBuilder<Map<String, dynamic>>(
@@ -1041,17 +1054,11 @@ class _StationActionCenterState extends ConsumerState<_StationActionCenter> {
     final action = detail['action_centre'] is Map
         ? Map<String, dynamic>.from(detail['action_centre'] as Map)
         : <String, dynamic>{};
-    final calculatedOpenWorks = works.where((raw) {
-      if (raw is! Map) return false;
-      final status = '${raw['status'] ?? ''}'.toLowerCase();
-      return !status.contains('complete') && !status.contains('done');
-    }).length;
+    final openWorks = works.whereType<Map>().where((row) => !isWorkComplete(row)).length;
     final paWorksOpen = (summary['open_pa_works'] as num?)?.toInt() ?? 0;
     final calculatedAmenityGaps = paWorksOpen +
         (amenities['infra'] == null ? 1 : 0) +
         ((amenities['platforms'] as List?)?.isEmpty ?? true ? 1 : 0);
-    final openWorks =
-        (action['open_works'] as List?)?.length ?? calculatedOpenWorks;
     final amenityGaps =
         (action['amenity_flags'] as List?)?.length ?? calculatedAmenityGaps;
     return _StationActionData(
@@ -2574,9 +2581,7 @@ class _GroupedWorkList extends StatelessWidget {
     final groups = <String, List<WorkSummary>>{};
     for (final work in works) {
       final status = work.status.toLowerCase();
-      final group = (work.progress ?? 0) >= 100 ||
-              status.contains('complete') ||
-              status.contains('closed')
+      final group = isWorkComplete(work.details)
           ? 'Completed'
           : status.contains('tender')
               ? 'Under tender'
@@ -3021,11 +3026,14 @@ Future<void> _showContractDetails(
           MapEntry(
               'Payments recorded',
               formatCurrency(
-                  paymentTotal > 0 ? paymentTotal : contract.earnings)),
-          MapEntry('Last receipt', lastReceipt ?? 'Not recorded'),
-          MapEntry('Paid through', paidThrough ?? 'Not recorded'),
+                paymentTotal > 0 ? paymentTotal : contract.earnings,
+              ),
+            ),
+            MapEntry('Last receipt', lastReceipt ?? 'Not recorded'),
+            MapEntry('Paid through', paidThrough ?? 'Not recorded'),
+          ],
         ],
-      ]),
+      ),
       if (details.isNotEmpty)
         _DetailGroup(
             title: 'Contract information',
@@ -3130,20 +3138,34 @@ Future<void> _showSanctionedWorkDetails(
       _DetailGroup(
         title: 'Sanctioned work details',
         rows: [
-          MapEntry('Project ID',
-              _firstDetailValue(row, ['project_id', 'project id'])),
           MapEntry(
-              'Year of sanction',
-              _firstDetailValue(row,
-                  ['year_of_sanction', 'year of sanction', 'sanction_year'])),
-          MapEntry('UB works',
-              _firstDetailValue(row, ['ub_works', 'ub works', 'ub'])),
+            'Project ID',
+            _firstDetailValue(row, ['project_id', 'project id']),
+          ),
           MapEntry(
-              'Date of sanction',
-              _firstDetailValue(row,
-                  ['sanction_date', 'date_of_sanction', 'date of sanction'])),
+            'Year of sanction',
+            _firstDetailValue(row, [
+              'year_of_sanction',
+              'year of sanction',
+              'sanction_year',
+            ]),
+          ),
           MapEntry(
-              'Allocation', _firstDetailValue(row, ['allocation', 'alloc'])),
+            'UB works',
+            _firstDetailValue(row, ['ub_works', 'ub works', 'ub']),
+          ),
+          MapEntry(
+            'Date of sanction',
+            _firstDetailValue(row, [
+              'sanction_date',
+              'date_of_sanction',
+              'date of sanction',
+            ]),
+          ),
+          MapEntry(
+            'Allocation',
+            _firstDetailValue(row, ['allocation', 'alloc']),
+          ),
           MapEntry('Cost', _firstDetailValue(row, ['cost'])),
           MapEntry('Remarks', _firstDetailValue(row, ['remarks', 'remark'])),
         ],

@@ -1,3 +1,4 @@
+import '../../data/work_status.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -33,6 +34,7 @@ class _WorksScreenState extends ConsumerState<WorksScreen> {
     final source = _deduplicateWorks(await database.portfolioWorks());
     final rows = source.asMap().entries.map((entry) {
       final row = Map<String, dynamic>.from(entry.value);
+      row['status'] = workStatus(row);
       row['sl_no'] = entry.key + 1;
       row['work_section'] = workSection(row);
       row['work_category'] = workCategory(row);
@@ -140,7 +142,6 @@ class _WorksScreenState extends ConsumerState<WorksScreen> {
   @override
   Widget build(BuildContext context) {
     ref.listen(referenceRevisionProvider, (_, __) => _reload());
-    ref.listen(syncControllerProvider, (_, __) => _reload());
     return FutureBuilder<_WorksData>(
       future: _future,
       builder: (context, snapshot) {
@@ -182,15 +183,13 @@ class _WorksScreenState extends ConsumerState<WorksScreen> {
             'Other works'
           ],
         );
-        final completed =
-            allRows.where((row) => isComplete(row['status'])).length;
+        final completed = allRows.where((row) => isWorkComplete(row)).length;
         final deletion =
             allRows.where((row) => row['deletion_recommended'] == true).length;
         final open = allRows.length - completed;
         final completedRows =
-            allRows.where((row) => isComplete(row['status'])).toList();
-        final openRows =
-            allRows.where((row) => !isComplete(row['status'])).toList();
+            allRows.where((row) => isWorkComplete(row)).toList();
+        final openRows = allRows.where((row) => !isWorkComplete(row)).toList();
         final deletionRows = allRows
             .where((row) => row['deletion_recommended'] == true)
             .toList();
@@ -212,43 +211,45 @@ class _WorksScreenState extends ConsumerState<WorksScreen> {
                         'Sanctioned works grouped from the source register.',
                   ),
                   const SizedBox(height: AppSpacing.x2),
-                  Row(children: [
-                    Expanded(
-                      child: AppSearchField(
-                        hint: 'Search PID, work name or remarks',
-                        onChanged: (value) => setState(() => _search = value),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    AppIconButton(
-                      tooltip: 'Open Section and Work Type filters',
-                      icon: Icons.tune_rounded,
-                      selected:
-                          _sectionFilter != 'All' || _categoryFilter != 'All',
-                      onPressed: () => showGlassBottomSheet<void>(
-                        context,
-                        builder: (_) => _WorksFilterSheet(
-                          sections: sections,
-                          categories: categories,
-                          selectedSection: _sectionFilter,
-                          selectedCategory: _categoryFilter,
-                          onSelected: (kind, value) {
-                            setState(() {
-                              if (kind == 'clear') {
-                                _sectionFilter = 'All';
-                                _categoryFilter = 'All';
-                              } else if (kind == 'section') {
-                                _sectionFilter = value;
-                              } else {
-                                _categoryFilter = value;
-                              }
-                            });
-                            Navigator.of(context).pop();
-                          },
+                  Row(
+                    children: [
+                      Expanded(
+                        child: AppSearchField(
+                          hint: 'Search PID, work name or remarks',
+                          onChanged: (value) => setState(() => _search = value),
                         ),
                       ),
-                    ),
-                  ]),
+                      const SizedBox(width: 10),
+                      AppIconButton(
+                        tooltip: 'Open Section and Work Type filters',
+                        icon: Icons.tune_rounded,
+                        selected:
+                            _sectionFilter != 'All' || _categoryFilter != 'All',
+                        onPressed: () => showGlassBottomSheet<void>(
+                          context,
+                          builder: (_) => _WorksFilterSheet(
+                            sections: sections,
+                            categories: categories,
+                            selectedSection: _sectionFilter,
+                            selectedCategory: _categoryFilter,
+                            onSelected: (kind, value) {
+                              setState(() {
+                                if (kind == 'clear') {
+                                  _sectionFilter = 'All';
+                                  _categoryFilter = 'All';
+                                } else if (kind == 'section') {
+                                  _sectionFilter = value;
+                                } else {
+                                  _categoryFilter = value;
+                                }
+                              });
+                              Navigator.of(context).pop();
+                            },
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                   if (_sectionFilter != 'All' || _categoryFilter != 'All') ...[
                     const SizedBox(height: 10),
                     Align(
@@ -294,12 +295,21 @@ class _WorksScreenState extends ConsumerState<WorksScreen> {
               ),
             ),
             Expanded(
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(
-                    AppSpacing.page, 0, AppSpacing.page, 28),
-                children: [
-                  if (rows.isEmpty)
-                    const EmptyState(
+              child: RefreshIndicator(
+                onRefresh: () => ref
+                    .read(syncControllerProvider.notifier)
+                    .refreshFromServer(),
+                child: ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.page,
+                    0,
+                    AppSpacing.page,
+                    28,
+                  ),
+                  children: [
+                    if (rows.isEmpty)
+                      const EmptyState(
                         icon: Icons.construction_rounded,
                         title: 'No works found',
                         message:
@@ -314,8 +324,10 @@ class _WorksScreenState extends ConsumerState<WorksScreen> {
                             ),
                           ),
                           const SizedBox(height: 8),
-                        ]),
-                ],
+                        ],
+                      ),
+                  ],
+                ),
               ),
             ),
             _WorksFloatingActions(
@@ -736,7 +748,7 @@ List<Map<String, dynamic>> _pendingSummary(List<Map<String, dynamic>> rows) {
             });
     item['total'] = (item['total'] as int) + 1;
     final status = '${row['status'] ?? ''}'.toLowerCase();
-    if (isComplete(status)) {
+    if (isWorkComplete(row)) {
       item['completed'] = (item['completed'] as int) + 1;
     } else if (status.contains('tender')) {
       item['tender'] = (item['tender'] as int) + 1;
@@ -776,7 +788,7 @@ List<Map<String, dynamic>> _yearSummary(List<Map<String, dynamic>> rows) {
             });
     item['sanctioned'] = (item['sanctioned'] as int) + 1;
     final status = '${row['status'] ?? ''}'.toLowerCase();
-    if (isComplete(status)) {
+    if (isWorkComplete(row)) {
       item['completed'] = (item['completed'] as int) + 1;
     } else if (status.contains('tender')) {
       item['tender'] = (item['tender'] as int) + 1;
@@ -853,11 +865,13 @@ class _SummaryTableSection extends StatelessWidget {
                     cells: fields
                         .map((field) => DataCell(Text('${row[field] ?? 0}')))
                         .toList(),
-                  ))
-              .toList(),
+                  ),
+                )
+                .toList(),
+          ),
         ),
-      ),
-    ]);
+      ],
+    );
   }
 }
 
@@ -1156,26 +1170,37 @@ class _WorkRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) => NeoPanel(
         onTap: onTap,
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
-            Expanded(
-              child: Text(
-                  '${row['short_name_of_work'] ?? row['work_name'] ?? '-'}',
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontWeight: FontWeight.w900)),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '${row['short_name_of_work'] ?? row['work_name'] ?? '-'}',
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w900),
+                  ),
+                ),
+                StatusBadge('${row['work_category'] ?? 'Other works'}'),
+              ],
             ),
-            StatusBadge('${row['work_category'] ?? 'Other works'}'),
-          ]),
-          const SizedBox(height: 7),
-          Wrap(spacing: 8, runSpacing: 5, children: [
-            Text('PID: ${row['project_id'] ?? '-'}'),
-            Text('Section: ${row['work_section'] ?? 'Other'}'),
-            Text('Status: ${row['status'] ?? '-'}'),
-            if (row['deletion_recommended'] == true)
-              const StatusBadge('Deletion recommended', tone: AppPalette.red),
-          ]),
-        ]),
+            const SizedBox(height: 7),
+            Wrap(
+              spacing: 8,
+              runSpacing: 5,
+              children: [
+                Text('PID: ${row['project_id'] ?? '-'}'),
+                Text('Section: ${row['work_section'] ?? 'Other'}'),
+                Text('Status: ${row['status'] ?? '-'}'),
+                if (row['deletion_recommended'] == true)
+                  const StatusBadge('Deletion recommended',
+                      tone: AppPalette.red),
+              ],
+            ),
+          ],
+        ),
       );
 }
 
@@ -1197,42 +1222,50 @@ class _WorkDetailSheet extends StatelessWidget {
         padding:
             const EdgeInsets.fromLTRB(AppSpacing.page, 8, AppSpacing.page, 20),
         child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Center(
-                  child: Container(
-                      width: 42,
-                      height: 4,
-                      decoration: BoxDecoration(
-                          color: Theme.of(context).colorScheme.outlineVariant,
-                          borderRadius: BorderRadius.circular(4)))),
-              const SizedBox(height: 18),
-              Text('Work details',
-                  style: Theme.of(context)
-                      .textTheme
-                      .headlineSmall
-                      ?.copyWith(fontWeight: FontWeight.w900)),
-              const SizedBox(height: 12),
-              Flexible(
-                child: ListView.separated(
-                  shrinkWrap: true,
-                  itemCount: entries.length,
-                  separatorBuilder: (_, __) => const Divider(height: 16),
-                  itemBuilder: (_, index) => Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        SizedBox(
-                            width: 130,
-                            child: Text(_workLabel(entries[index].key),
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.w800))),
-                        const SizedBox(width: 12),
-                        Expanded(child: Text('${entries[index].value}')),
-                      ]),
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 42,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.outlineVariant,
+                  borderRadius: BorderRadius.circular(4),
                 ),
               ),
-            ]),
+            ),
+            const SizedBox(height: 18),
+            Text(
+              'Work details',
+              style: Theme.of(
+                context,
+              ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w900),
+            ),
+            const SizedBox(height: 12),
+            Flexible(
+              child: ListView.separated(
+                shrinkWrap: true,
+                itemCount: entries.length,
+                separatorBuilder: (_, __) => const Divider(height: 16),
+                itemBuilder: (_, index) => Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(
+                      width: 130,
+                      child: Text(
+                        _workLabel(entries[index].key),
+                        style: const TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(child: Text('${entries[index].value}')),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1243,11 +1276,6 @@ String _workLabel(String value) => value
     .map((part) =>
         part.isEmpty ? part : '${part[0].toUpperCase()}${part.substring(1)}')
     .join(' ');
-
-bool isComplete(Object? value) {
-  final text = '$value'.toLowerCase();
-  return text.contains('complete') || text.contains('done');
-}
 
 String workSection(Map<String, dynamic> row) {
   final raw = '${row['section'] ?? ''}'.trim();

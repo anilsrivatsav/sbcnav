@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 import '../sync/reference_snapshot.dart';
+import '../work_status.dart';
 import 'database_platform.dart';
 
 final databaseProvider = Provider<AppDatabase>(
@@ -223,37 +224,48 @@ class AppDatabase {
         ) ??
         0;
     final detailCount = await offlineStationDetailCount();
-    if (stationCount > 0 && detailCount > 0 && bundledVersion.isNotEmpty) {
-      if (bundledVersion == installedVersion) return;
-      final lastRefresh =
-          DateTime.tryParse(await metadata('last_reference_sync_at') ?? '');
-      final bundleDate = DateTime.tryParse(bundledVersion);
-      if (lastRefresh == null ||
-          bundleDate == null ||
-          lastRefresh.isBefore(bundleDate)) {
-        final units = pack['all_units'] as List? ?? const [];
-        final works = pack['all_works'] as List? ?? const [];
-        await cacheReferenceData(ReferenceSnapshot.fromResponses(pack, {
-          'items': units,
-          'pagination': {'total': units.length}
-        }, {
-          'items': works,
-          'pagination': {'total': works.length}
-        }));
-      }
-      await setMetadata('bundled_offline_pack_at', bundledVersion);
-      return;
+    final fresh = stationCount == 0 || detailCount == 0;
+    if (!fresh && installedVersion == bundledVersion) return;
+
+    final units = pack['all_units'] as List;
+    final works = pack['all_works'] as List;
+    final bundled = ReferenceSnapshot.fromResponses(
+      pack,
+      {
+        'items': units,
+        'pagination': {'total': units.length},
+      },
+      {
+        'items': works,
+        'pagination': {'total': works.length},
+      },
+    );
+    if (fresh) {
+      await cacheBootstrap(pack);
+      await cacheStationDetails(
+        pack['station_details'] as List,
+        total: (pack['stations'] as List).length,
+      );
     }
-    await cacheBootstrap(pack);
-    final details = pack['station_details'] as List? ?? const [];
-    await cacheStationDetails(
-      details,
-      total: (pack['stations'] as List? ?? const []).length,
+
+    // Keep any register that was refreshed after this build was packaged.
+    final bundleDate = DateTime.parse(bundledVersion);
+    // Older installations recorded a single successful catering/works sync.
+    final legacySync = await metadata('last_reference_sync_at');
+    Future<bool> useBundle(String key) async {
+      if (fresh) return true;
+      final fallback = key == 'last_publicity_sync_at' ? null : legacySync;
+      final last = DateTime.tryParse(await metadata(key) ?? fallback ?? '');
+      return last == null || last.isBefore(bundleDate);
+    }
+
+    final snapshot = ReferenceSnapshot(
+      units: await useBundle('last_catering_sync_at') ? bundled.units : null,
+      works: await useBundle('last_works_sync_at') ? bundled.works : null,
+      publicity:
+          await useBundle('last_publicity_sync_at') ? bundled.publicity : null,
     );
-    await setMetadata(
-      'bundled_offline_pack_at',
-      pack['generated_at'] ?? DateTime.now().toUtc().toIso8601String(),
-    );
+    await cacheReferenceData(snapshot, bundledAt: bundledVersion);
   }
 
   static Future<void> _createFieldRecordTables(DatabaseExecutor db) async {
@@ -323,33 +335,64 @@ class AppDatabase {
         conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
-  Future<List<Map<String, dynamic>>> portfolioWorks() async {
-    final raw = await metadata('portfolio_works_json');
-    if (raw == null || raw.isEmpty) return const [];
-    final decoded = jsonDecode(raw);
-    if (decoded is! List) return const [];
-    return decoded
-        .whereType<Map>()
-        .map((row) => Map<String, dynamic>.from(row))
-        .toList();
+  Future<List<Map<String, dynamic>>> portfolioWorks() =>
+      _register('portfolio_works_json');
+
+  Future<List<Map<String, dynamic>>> cateringUnits() =>
+      _register('portfolio_units_json');
+
+  Future<List<Map<String, dynamic>>> publicityContracts() =>
+      _register('publicity_contracts_json');
+
+  Future<List<Map<String, dynamic>>> _register(String key) async {
+    final raw = await metadata(key);
+    return raw == null ? const [] : _decodeRows(raw);
   }
 
-  Future<List<Map<String, dynamic>>> cateringUnits() async {
-    final raw = await metadata('portfolio_units_json');
-    if (raw == null) return const [];
-    return (jsonDecode(raw) as List)
-        .map((row) => Map<String, dynamic>.from(row as Map))
-        .toList();
+  List<Map<String, dynamic>> _decodeRows(String raw) =>
+      (jsonDecode(raw) as List).cast<Map<String, dynamic>>();
+
+  Future<ReferenceSnapshot> _cachedRegisters(DatabaseExecutor txn) async {
+    final rows = await txn.query(
+      'metadata',
+      where: 'key IN (?, ?, ?)',
+      whereArgs: [
+        'portfolio_units_json',
+        'portfolio_works_json',
+        'publicity_contracts_json',
+      ],
+    );
+    final registers = {
+      for (final row in rows) row['key']: _decodeRows(row['value'] as String),
+    };
+    return ReferenceSnapshot(
+      units: registers['portfolio_units_json'],
+      works: registers['portfolio_works_json'],
+      publicity: registers['publicity_contracts_json'],
+    );
   }
 
-  Future<void> cacheReferenceData(ReferenceSnapshot snapshot) async {
+  Future<void> cacheReferenceData(
+    ReferenceSnapshot snapshot, {
+    String? bundledAt,
+  }) async {
     final now = DateTime.now().toUtc().toIso8601String();
     await db.transaction((txn) async {
       final values = <String, String>{
-        'portfolio_units_json': jsonEncode(snapshot.units),
-        'portfolio_works_json': jsonEncode(snapshot.works),
-        'last_reference_sync_at': now,
-        'data_version': snapshot.version,
+        if (snapshot.units != null)
+          'portfolio_units_json': jsonEncode(snapshot.units),
+        if (snapshot.works != null)
+          'portfolio_works_json': jsonEncode(snapshot.works),
+        if (snapshot.publicity != null)
+          'publicity_contracts_json': jsonEncode(snapshot.publicity),
+        if (bundledAt != null)
+          'bundled_offline_pack_at': bundledAt
+        else ...{
+          if (snapshot.units != null) 'last_catering_sync_at': now,
+          if (snapshot.works != null) 'last_works_sync_at': now,
+          if (snapshot.publicity != null) 'last_publicity_sync_at': now,
+          if (snapshot.stale.isEmpty) 'last_reference_sync_at': now,
+        },
       };
       final totalsRow = await txn.query('metadata',
           where: 'key = ?', whereArgs: ['portfolio_totals_json']);
@@ -359,8 +402,9 @@ class AppDatabase {
               jsonDecode(totalsRow.first['value'] as String) as Map);
       values['portfolio_totals_json'] = jsonEncode({
         ...totals,
-        'units': snapshot.units.length,
-        'works': snapshot.works.length
+        if (snapshot.units != null) 'units': snapshot.units!.length,
+        if (snapshot.works != null) 'works': snapshot.works!.length,
+        if (snapshot.publicity != null) 'publicity': snapshot.publicity!.length,
       });
       for (final entry in values.entries) {
         await txn.insert('metadata', {'key': entry.key, 'value': entry.value},
@@ -369,15 +413,19 @@ class AppDatabase {
       for (final station in await txn.query('station_details')) {
         final code = station['station_code'] as String;
         final detail = Map<String, dynamic>.from(
-            jsonDecode(station['payload_json'] as String) as Map);
+          jsonDecode(station['payload_json'] as String) as Map,
+        );
+        final current = snapshot.updateStation(code, detail);
+        final payload = jsonEncode(current);
+        if (payload == station['payload_json']) continue;
+        await _createContractNotifications(txn, code, current);
+        await _createActionNotifications(txn, code, current);
         await txn.update(
-            'station_details',
-            {
-              'payload_json': jsonEncode(snapshot.updateStation(code, detail)),
-              'cached_at': now
-            },
-            where: 'station_code = ?',
-            whereArgs: [code]);
+          'station_details',
+          {'payload_json': payload, 'cached_at': now},
+          where: 'station_code = ?',
+          whereArgs: [code],
+        );
       }
       // Inspection drafts, photos, the outbox and its cursor are not changed.
     });
@@ -440,25 +488,7 @@ class AppDatabase {
             },
             conflictAlgorithm: ConflictAlgorithm.replace);
       }
-      if (data['all_units'] is List) {
-        await txn.insert(
-            'metadata',
-            {
-              'key': 'portfolio_units_json',
-              'value': jsonEncode(data['all_units'])
-            },
-            conflictAlgorithm: ConflictAlgorithm.replace);
-      }
-      if (data['all_works'] is List) {
-        await txn.insert(
-            'metadata',
-            {
-              'key': 'portfolio_works_json',
-              'value': jsonEncode(data['all_works']),
-            },
-            conflictAlgorithm: ConflictAlgorithm.replace);
-      }
-      if (data['portfolio_totals'] is Map) {
+      if (data['all_units'] is List && data['portfolio_totals'] is Map) {
         await txn.insert(
             'metadata',
             {
@@ -540,20 +570,25 @@ class AppDatabase {
         as Map<String, dynamic>;
   }
 
-  Future<void> cacheStationDetail(
+  Future<Map<String, dynamic>> cacheStationDetail(
     String stationCode,
     Map<String, dynamic> detail,
   ) async {
-    await db.insert(
-        'station_details',
-        {
-          'station_code': stationCode,
-          'payload_json': jsonEncode(detail),
-          'cached_at': DateTime.now().toUtc().toIso8601String(),
-        },
-        conflictAlgorithm: ConflictAlgorithm.replace);
-    await _createContractNotifications(db, stationCode, detail);
-    await _createActionNotifications(db, stationCode, detail);
+    return db.transaction((txn) async {
+      final registers = await _cachedRegisters(txn);
+      final current = registers.updateStation(stationCode, detail);
+      await txn.insert(
+          'station_details',
+          {
+            'station_code': stationCode,
+            'payload_json': jsonEncode(current),
+            'cached_at': DateTime.now().toUtc().toIso8601String(),
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace);
+      await _createContractNotifications(txn, stationCode, current);
+      await _createActionNotifications(txn, stationCode, current);
+      return current;
+    });
   }
 
   Future<void> cacheStationDetails(
@@ -562,11 +597,16 @@ class AppDatabase {
   }) async {
     final now = DateTime.now().toUtc().toIso8601String();
     await db.transaction((txn) async {
+      final registers = await _cachedRegisters(txn);
       for (final raw in items) {
         final item = Map<String, dynamic>.from(raw as Map);
         final code = '${item['station_code']}'.trim().toUpperCase();
-        final detail = item['detail'];
-        if (code.isEmpty || detail is! Map) continue;
+        final rawDetail = item['detail'];
+        if (code.isEmpty || rawDetail is! Map) continue;
+        final detail = registers.updateStation(
+          code,
+          Map<String, dynamic>.from(rawDetail),
+        );
         await txn.insert(
           'station_details',
           {
@@ -823,6 +863,17 @@ class AppDatabase {
         ? Map<String, dynamic>.from(detail['action_centre'] as Map)
         : const <String, dynamic>{};
     final now = DateTime.now();
+    final existing = await db.query(
+      'notifications',
+      columns: ['notification_id', 'is_read', 'due_at', 'title'],
+      where: 'station_code = ? AND type IN (?, ?)',
+      whereArgs: [stationCode, 'inspection_action', 'work_tdc'],
+    );
+    final readAlerts = {
+      for (final row in existing)
+        if (row['is_read'] == 1)
+          (row['notification_id'], row['due_at'], row['title']),
+    };
     final activeIds = <String>{};
     final findings = actionCentre['open_findings'] is List
         ? actionCentre['open_findings'] as List
@@ -839,36 +890,38 @@ class AppDatabase {
       final id = 'finding-action-$stationCode-$key';
       activeIds.add(id);
       final overdue = days < 0;
+      final title =
+          overdue ? 'Inspection action overdue' : 'Inspection action due';
       await db.insert(
-        'notifications',
-        {
-          'notification_id': id,
-          'type': 'inspection_action',
-          'title':
-              overdue ? 'Inspection action overdue' : 'Inspection action due',
-          'body':
-              '${row['title'] ?? 'Finding'} at $stationCode ${overdue ? 'is overdue by ${-days} days' : 'is due in $days days'}.',
-          'related_type': 'finding',
-          'related_id': key,
-          'station_code': stationCode,
-          'severity': row['severity'] == 'critical' || overdue
-              ? 'critical'
-              : row['severity'] == 'high'
-                  ? 'high'
-                  : 'medium',
-          'is_read': 0,
-          'due_at': target.toIso8601String(),
-          'created_at': DateTime.now().toUtc().toIso8601String(),
-        },
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
+          'notifications',
+          {
+            'notification_id': id,
+            'type': 'inspection_action',
+            'title': title,
+            'body':
+                '${row['title'] ?? 'Finding'} at $stationCode ${overdue ? 'is overdue by ${-days} days' : 'is due in $days days'}.',
+            'related_type': 'finding',
+            'related_id': key,
+            'station_code': stationCode,
+            'severity': row['severity'] == 'critical' || overdue
+                ? 'critical'
+                : row['severity'] == 'high'
+                    ? 'high'
+                    : 'medium',
+            'is_read':
+                readAlerts.contains((id, target.toIso8601String(), title))
+                    ? 1
+                    : 0,
+            'due_at': target.toIso8601String(),
+            'created_at': DateTime.now().toUtc().toIso8601String(),
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace);
     }
     final works = detail['works'] is List ? detail['works'] as List : const [];
     for (final raw in works) {
       if (raw is! Map) continue;
       final row = Map<String, dynamic>.from(raw);
-      if ('${row['status'] ?? ''}'.toLowerCase().contains('complete') ||
-          '${row['status'] ?? ''}'.toLowerCase().contains('done')) continue;
+      if (isWorkComplete(row)) continue;
       final tdc = _notificationDate(row['tdc']);
       if (tdc == null) continue;
       final days =
@@ -878,35 +931,30 @@ class AppDatabase {
       final id = 'work-tdc-$stationCode-$key';
       activeIds.add(id);
       final overdue = days < 0;
+      final title = overdue ? 'Work TDC overdue' : 'Work TDC approaching';
       await db.insert(
-        'notifications',
-        {
-          'notification_id': id,
-          'type': 'work_tdc',
-          'title': overdue ? 'Work TDC overdue' : 'Work TDC approaching',
-          'body':
-              '${row['short_name_of_work'] ?? key} at $stationCode ${overdue ? 'is overdue by ${-days} days' : 'is due in $days days'}.',
-          'related_type': 'work',
-          'related_id': key,
-          'station_code': stationCode,
-          'severity': overdue
-              ? 'critical'
-              : days <= 10
-                  ? 'high'
-                  : 'medium',
-          'is_read': 0,
-          'due_at': tdc.toIso8601String(),
-          'created_at': DateTime.now().toUtc().toIso8601String(),
-        },
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
+          'notifications',
+          {
+            'notification_id': id,
+            'type': 'work_tdc',
+            'title': title,
+            'body':
+                '${row['short_name_of_work'] ?? key} at $stationCode ${overdue ? 'is overdue by ${-days} days' : 'is due in $days days'}.',
+            'related_type': 'work',
+            'related_id': key,
+            'station_code': stationCode,
+            'severity': overdue
+                ? 'critical'
+                : days <= 10
+                    ? 'high'
+                    : 'medium',
+            'is_read':
+                readAlerts.contains((id, tdc.toIso8601String(), title)) ? 1 : 0,
+            'due_at': tdc.toIso8601String(),
+            'created_at': DateTime.now().toUtc().toIso8601String(),
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace);
     }
-    final existing = await db.query(
-      'notifications',
-      columns: ['notification_id'],
-      where: 'station_code = ? AND type IN (?, ?)',
-      whereArgs: [stationCode, 'inspection_action', 'work_tdc'],
-    );
     for (final row in existing) {
       final id = '${row['notification_id']}';
       if (!activeIds.contains(id)) {

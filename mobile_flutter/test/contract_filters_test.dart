@@ -112,6 +112,14 @@ void main() {
     );
   });
 
+  test('Expired catering is excluded when operational status lags', () {
+    final unit = {'licensee_name': 'Vendor', 'unit_status': 'Operational'};
+    for (final field in ['contract_to', 'valid_to']) {
+      expect(isActiveCateringUnit({...unit, field: '2001-10-01'}), isFalse);
+      expect(isActiveCateringUnit({...unit, field: '2999-10-01'}), isTrue);
+    }
+  });
+
   test('Catering type and station values match exactly', () {
     final units = <Map<String, dynamic>>[
       {
