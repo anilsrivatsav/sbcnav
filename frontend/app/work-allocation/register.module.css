@@ -1,0 +1,113 @@
+.register {
+  --number-width: 4.5rem;
+  --gutter: 1rem;
+  --rule: 1px solid rgb(var(--color-line) / .8);
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  border: var(--rule);
+  border-top: 0;
+  border-radius: .875rem;
+  background: rgb(var(--color-surface) / .65);
+  text-align: left;
+  font-size: .9375rem;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.register :is(th, td) {
+  padding: .75rem var(--gutter);
+  border-top: var(--rule);
+  vertical-align: top;
+}
+
+.register :is(th, td) + :is(th, td) {
+  border-left: var(--rule);
+}
+
+.register thead {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  font-size: .8125rem;
+  color: rgb(var(--color-muted));
+  box-shadow: 0 1px rgb(var(--color-line));
+}
+
+.register thead th {
+  background: rgb(var(--color-surface));
+}
+
+.register thead th:first-child { border-top-left-radius: .875rem; }
+.register thead th:last-child { border-top-right-radius: .875rem; }
+
+.register .serial {
+  width: var(--number-width);
+  padding-inline: .25rem;
+  text-align: center;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.progress {
+  width: 11rem;
+}
+
+.register .officer th {
+  padding-left: 0;
+  color: rgb(var(--color-accent-strong));
+  background: linear-gradient(100deg, rgb(var(--color-accent-soft)), rgb(var(--color-pastel-mint)));
+  font-size: 1.0625rem;
+}
+
+.officerIcon {
+  width: var(--number-width);
+  margin-right: calc(var(--gutter) + 1px);
+  flex-shrink: 0;
+}
+
+.category {
+  background: rgb(var(--color-pastel-lilac) / .55);
+}
+
+.register .category th {
+  padding-block: .5625rem;
+}
+
+.assignment {
+  cursor: pointer;
+  scroll-margin-top: 3.5rem;
+}
+
+.assignment:is(:hover, :focus-within) {
+  background: rgb(var(--color-accent-soft) / .5);
+}
+
+@media (max-width: 700px) {
+  .register {
+    --number-width: 2.875rem;
+    --gutter: .625rem;
+    font-size: .875rem;
+  }
+
+  .register, .register thead, .register tbody { display: block; }
+  .register tr {
+    display: grid;
+    grid-template-columns: var(--number-width) minmax(0, 1fr);
+  }
+
+  .register thead { font-size: .75rem; }
+  .register thead .serial { padding-inline: 0; }
+  .register thead .progress { display: none; }
+  .register thead th:nth-child(2) { border-top-right-radius: .875rem; }
+  .officer th { grid-column: 1 / -1; }
+  .assignment .serial { grid-row: span 2; }
+  .assignment td:nth-child(2) { padding-bottom: .5rem; }
+  .assignment .progress {
+    grid-column: 2;
+    width: auto;
+    padding-top: 0;
+    border-top: 0;
+  }
+}

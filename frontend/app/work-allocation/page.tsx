@@ -1,19 +1,24 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import Papa from "papaparse";
 import {
   ArrowLeft,
+  CalendarDays,
   ClipboardList,
+  MessageSquarePlus,
   Plus,
   RefreshCw,
   Upload,
+  UserRound,
   X,
 } from "lucide-react";
 import { API_URL } from "../../lib/api";
 
 import { parseWorkbook, officers, categories } from "./workbook";
+import styles from "./register.module.css";
+
 const statuses = ["Assigned", "In progress", "Completed"];
 const fields = ["task", "owner", "due", "status", "feedback"] as const;
 const labels = [
@@ -68,6 +73,98 @@ async function request(path = "", method = "GET", body?: unknown) {
   if (!result.ok)
     throw Error(data.message || data.detail || "Unable to load register.");
   return data;
+}
+
+function registerDate(date: string) {
+  return date.split("-").reverse().join("-");
+}
+
+function AllocationTable({
+  tasks,
+  onEdit,
+}: {
+  tasks: Task[];
+  onEdit: (task: Task) => void;
+}) {
+  return (
+    <table className={styles.register} aria-label="Work allocations">
+      <thead>
+        <tr>
+          <th scope="col" className={styles.serial}>Sl. No.</th>
+          <th scope="col">Work description</th>
+          <th scope="col" className={styles.progress}>Status &amp; feedback</th>
+        </tr>
+      </thead>
+      <tbody>
+        {tasks.map((t, index) => {
+          const previous = tasks[index - 1];
+          const newOfficer =
+            !previous || t.assigned !== previous.assigned || t.owner !== previous.owner;
+          const feedback = [...t.history].reverse().find((h) => h.feedback)?.feedback;
+          return (
+            <Fragment key={t.id}>
+              {newOfficer && (
+                <tr className={styles.officer}>
+                  <th colSpan={3}>
+                    <div className="flex items-center gap-y-1">
+                      <UserRound size={17} className={styles.officerIcon} />
+                      <span className="flex-1">{t.owner}</span>
+                      {t.assigned && (
+                        <time dateTime={t.assigned} className="flex items-center gap-1.5 text-xs font-medium">
+                          <CalendarDays size={14} />
+                          {registerDate(t.assigned)}
+                        </time>
+                      )}
+                    </div>
+                  </th>
+                </tr>
+              )}
+              {t.category && (newOfficer || t.category !== previous.category) && (
+                <tr className={styles.category}>
+                  <td />
+                  <th colSpan={2}>{t.category}</th>
+                </tr>
+              )}
+              <tr className={styles.assignment} onClick={() => onEdit(t)}>
+                <td className={styles.serial}>{t.serial}</td>
+                <td>
+                  <span className="whitespace-pre-line">{t.task}</span>
+                  {feedback && (
+                    <p className="mt-2 truncate text-sm text-muted">Feedback · {feedback}</p>
+                  )}
+                </td>
+                <td className={styles.progress}>
+                  <button
+                    type="button"
+                    className="focus-ring flex w-full items-center justify-between gap-2 rounded-md text-accentStrong"
+                    aria-label={`${t.status}. Update allocation or add feedback for ${t.source_row ? "Excel row " + t.source_row : t.task}`}
+                    title="Update allocation or add feedback"
+                  >
+                    <span
+                      className={
+                        "rounded-full px-3 py-1 text-xs font-semibold " +
+                        (t.status === "Completed"
+                          ? "bg-emerald-100 text-emerald-800"
+                          : t.status === "Assigned"
+                            ? "bg-indigo-100 text-indigo-800"
+                            : "bg-amber-100 text-amber-800")
+                      }
+                    >
+                      {t.status}
+                    </span>
+                    <MessageSquarePlus size={17} />
+                  </button>
+                  {t.due && (
+                    <p className="mt-1.5 text-xs text-muted">Due {registerDate(t.due)}</p>
+                  )}
+                </td>
+              </tr>
+            </Fragment>
+          );
+        })}
+      </tbody>
+    </table>
+  );
 }
 
 export default function Register() {
@@ -254,7 +351,7 @@ export default function Register() {
           </Link>
         </div>
       </header>
-      <div className="mx-auto max-w-6xl p-5 py-10">
+      <div className="mx-auto max-w-6xl px-3 py-6 sm:px-5 sm:py-10">
         <div className="creative-hero soft-surface mb-7 flex flex-wrap items-center justify-between gap-5 border p-6 sm:p-8">
           <div>
             <p className="mb-2 text-xs font-bold uppercase tracking-widest text-accentStrong">
@@ -333,8 +430,8 @@ export default function Register() {
                 </button>
               ))}
             </div>
-            <div className={card}>
-              <div className="mb-4 grid gap-3 md:grid-cols-3">
+            <div className="soft-surface rounded-2xl border p-2 sm:p-5">
+              <div className="mb-3 grid gap-3 p-1 sm:p-0 md:grid-cols-3">
                 <select
                   aria-label="Officer"
                   className={input}
@@ -378,47 +475,12 @@ export default function Register() {
                     : "Create an allocation or import Excel or CSV to get started."}
                 </div>
               )}
-              {shown.map((t) => (
-                <button
-                  key={t.id}
-                  className="allocation-row focus-ring grid w-full items-center gap-3 text-left md:grid-cols-[2fr_1fr_1fr_1fr]"
-                  onClick={() => open("Update allocation", t)}
-                >
-                  <span className="min-w-0 break-words">
-                    <span className="mb-2 flex flex-wrap gap-1.5 text-xs font-bold text-accentStrong">
-                      {[
-                        t.category,
-                        t.assigned,
-                        t.serial ? "No. " + t.serial : "",
-                        t.source_row ? "Row " + t.source_row : "",
-                      ]
-                        .filter(Boolean)
-                        .map((label) => <span key={label} className="allocation-chip">{label}</span>)}
-                    </span>
-                    <strong className="whitespace-pre-line">{t.task}</strong>
-                    <span className="block truncate text-sm text-muted">
-                      {[...t.history].reverse().find((h) => h.feedback)
-                        ?.feedback || "Add feedback"}
-                    </span>
-                  </span>
-                  <span className="break-words">{t.owner}</span>
-                  <span className="text-sm">
-                    {t.due ? "Due " + t.due : "No deadline"}
-                  </span>
-                  <span
-                    className={
-                      "w-fit rounded-full px-3 py-1 text-xs font-bold " +
-                      (t.status === "Completed"
-                        ? "bg-emerald-100 text-emerald-800"
-                        : t.status === "Assigned"
-                          ? "bg-indigo-100 text-indigo-800"
-                          : "bg-amber-100 text-amber-800")
-                    }
-                  >
-                    {t.status}
-                  </span>
-                </button>
-              ))}
+              {shown.length > 0 && (
+                <AllocationTable
+                  tasks={shown}
+                  onEdit={(t) => open("Update allocation", t)}
+                />
+              )}
             </div>
           </>
         )}
@@ -582,6 +644,12 @@ export default function Register() {
                 </>
               ) : (
                 <>
+                  {entry.source_row && (
+                    <p className="text-sm text-muted">
+                      Excel row {entry.source_row}
+                      {entry.serial && " · Sl. No. " + entry.serial}
+                    </p>
+                  )}
                   <label className="block">
                     Assignment date
                     <input

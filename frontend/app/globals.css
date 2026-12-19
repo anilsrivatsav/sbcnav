@@ -191,8 +191,6 @@ textarea {
 .glass-primary { background: linear-gradient(120deg, #7651dc, #5269d9); border: 1px solid rgb(255 255 255 / .28); box-shadow: 0 5px 16px rgb(104 65 200 / .18); }
 .glass-primary:hover { filter: brightness(1.08); }
 .allocation-header { background: rgb(var(--color-surface) / .62); border-bottom: 1px solid rgb(var(--color-surface) / .8); backdrop-filter: blur(20px); }
-.allocation-row { border: 1px solid rgb(var(--color-line) / .65); background: rgb(var(--color-surface) / .5); border-radius: 1rem; margin-top: .75rem; padding: 1rem; transition: background 160ms ease, border-color 160ms ease; }
-.allocation-row:hover { background: rgb(var(--color-surface) / .9); border-color: rgb(var(--color-accent) / .45); }
 .allocation-chip { display: inline-flex; border: 1px solid rgb(var(--color-accent) / .15); background: rgb(var(--color-accent-soft) / .75); color: rgb(var(--color-accent-strong)); border-radius: 999px; padding: .2rem .55rem; font-size: .65rem; }
 @media (min-width: 1024px) { .creative-sidebar { margin: 1rem 0 1rem 1rem; border: 1px solid rgb(var(--color-surface) / .8); border-radius: 1.5rem; height: calc(100vh - 2rem); top: 1rem; } }
 @supports not (backdrop-filter: blur(20px)) { .soft-surface, .allocation-header { background: rgb(var(--color-surface)); } }
