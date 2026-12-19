@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Papa from "papaparse";
 import {
   ArrowLeft,
@@ -10,7 +10,6 @@ import {
   RefreshCw,
   Upload,
   X,
-  LockKeyhole,
 } from "lucide-react";
 import { API_URL } from "../../lib/api";
 
@@ -37,12 +36,12 @@ type Task = Omit<Entry, "feedback" | "author"> & {
   history: (Entry & { at: string })[];
 };
 const button =
-  "inline-flex items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-semibold hover:bg-slate-100 disabled:opacity-50";
+  "focus-ring soft-control inline-flex items-center justify-center gap-2 rounded-full px-4 py-2.5 text-sm font-semibold hover:border-accent/40 disabled:opacity-50";
 const primary =
-  "inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-700 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-800 disabled:opacity-50";
+  "focus-ring glass-primary inline-flex items-center justify-center gap-2 rounded-full px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50";
 const input =
-  "block w-full rounded-lg border border-slate-300 bg-white p-2 text-sm font-normal focus:outline-indigo-500";
-const card = "rounded-2xl bg-white border border-slate-200 p-5 shadow-sm";
+  "focus-ring block w-full rounded-xl border border-line bg-surface/80 p-3 text-sm font-normal";
+const card = "soft-surface rounded-2xl border p-5";
 const empty: Entry = {
   category: "",
   assigned: "",
@@ -56,12 +55,25 @@ const empty: Entry = {
   author: "",
 };
 
+async function request(path = "", method = "GET", body?: unknown) {
+  const result = await fetch(API_URL + "/api/work-allocation" + path, {
+    method,
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+    cache: "no-store",
+  });
+  const data = await result.json();
+  if (!result.ok)
+    throw Error(data.message || data.detail || "Unable to load register.");
+  return data;
+}
+
 export default function Register() {
   const [book, setBook] = useState<Entry[]>([]);
   const [officer, setOfficer] = useState("");
   const [section, setSection] = useState("");
-  const [key, setKey] = useState("");
-  const [author, setAuthor] = useState("");
   const [tasks, setTasks] = useState<Task[] | null>(null);
   const [filter, setFilter] = useState("All tasks");
   const [query, setQuery] = useState("");
@@ -72,22 +84,26 @@ export default function Register() {
   const [mapping, map] = useState<number[]>([]);
   const [error, fail] = useState("");
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
 
-  async function request(path = "", method = "GET", body?: unknown) {
-    const result = await fetch(API_URL + "/api/work-allocation" + path, {
-      method,
-      headers: {
-        Authorization: "Bearer " + key.trim(),
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(body),
-      cache: "no-store",
-    });
-    const data = await result.json();
-    if (!result.ok)
-      throw Error(data.message || data.detail || "Unable to load register.");
-    return data;
-  }
+  useEffect(() => {
+    let active = true;
+    request()
+      .then((data) => {
+        if (active) setTasks(data);
+      })
+      .catch((e) => {
+        if (active)
+          fail(e instanceof Error ? e.message : "Unable to load register.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   async function run(action: () => Promise<void>) {
     fail("");
     setBusy(true);
@@ -125,7 +141,6 @@ export default function Register() {
     run(async () => {
       const payload = items.map((item) => ({
         ...item,
-        author: author.trim(),
         due: item.due || null,
         assigned: item.assigned || null,
       }));
@@ -228,8 +243,8 @@ export default function Register() {
     </p>
   );
   return (
-    <main className="min-h-screen bg-slate-50 text-slate-900">
-      <header className="bg-slate-950 text-white">
+    <main className="min-h-screen text-ink">
+      <header className="allocation-header">
         <div className="mx-auto flex max-w-6xl items-center justify-between p-5">
           <Link
             href="/"
@@ -237,34 +252,18 @@ export default function Register() {
           >
             <ArrowLeft size={17} /> SBC NAV
           </Link>
-          {tasks && (
-            <button
-              disabled={busy}
-              onClick={() => {
-                setTasks(null);
-                setKey("");
-                setAuthor("");
-                setQuery("");
-                setFilter("All tasks");
-                setSection("");
-                setOfficer("");
-                open("");
-              }}
-            >
-              Lock register · {author}
-            </button>
-          )}
         </div>
       </header>
       <div className="mx-auto max-w-6xl p-5 py-10">
-        <div className="mb-7 flex flex-wrap items-center justify-between gap-4">
+        <div className="creative-hero soft-surface mb-7 flex flex-wrap items-center justify-between gap-5 border p-6 sm:p-8">
           <div>
-            <p className="mb-2 text-xs font-bold uppercase tracking-widest text-indigo-700">
+            <p className="mb-2 text-xs font-bold uppercase tracking-widest text-accentStrong">
               SBC Division / Team register
             </p>
-            <h1 className="text-3xl font-bold tracking-tight">
+            <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">
               Work Allocation &amp; Feedback
             </h1>
+            <p className="mt-3 max-w-lg text-sm leading-relaxed text-muted">A shared space for your team’s priorities, deadlines and progress.</p>
           </div>
           {tasks && (
             <div className="flex flex-wrap gap-2">
@@ -296,44 +295,20 @@ export default function Register() {
         </div>
         {!mode && alert}
         {!tasks ? (
-          <form
-            className={card + " mx-auto mt-12 max-w-md space-y-5"}
-            onSubmit={(e) => {
-              e.preventDefault();
-              run(async () => setTasks(await request()));
-            }}
-          >
-            <LockKeyhole className="text-indigo-600" />
-            <h2 className="text-xl font-bold">Open team register</h2>
-            <p className="text-sm text-slate-600">
-              Use your team’s key to assign work, review deadlines and record
-              feedback. Your name appears on each update.
+          <div className={card + " mx-auto mt-12 max-w-md space-y-5"}>
+            <p role="status">
+              {loading ? "Loading work allocations…" : "Unable to load work allocations."}
             </p>
-            <label className="block">
-              Your name
-              <input
-                className={input}
-                required
-                pattern=".*\S.*"
-                maxLength={150}
-                value={author}
-                onChange={(e) => setAuthor(e.target.value)}
-              />
-            </label>
-            <label className="block">
-              Team access key
-              <input
-                type="password"
-                className={input}
-                required
-                value={key}
-                onChange={(e) => setKey(e.target.value)}
-              />
-            </label>
-            <button className={primary + " w-full"} disabled={busy}>
-              Open register
-            </button>
-          </form>
+            {!loading && (
+              <button
+                className={primary}
+                disabled={busy}
+                onClick={() => run(async () => setTasks(await request()))}
+              >
+                Try again
+              </button>
+            )}
+          </div>
         ) : (
           <>
             <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -344,11 +319,11 @@ export default function Register() {
                   className={
                     card +
                     " text-left " +
-                    (filter === s ? "ring-2 ring-indigo-600" : "")
+                    (filter === s ? "ring-2 ring-accent bg-accentSoft/60" : "")
                   }
                   onClick={() => setFilter(s)}
                 >
-                  <span className="text-sm text-slate-600">{s}</span>
+                  <span className="text-sm text-muted">{s}</span>
                   <strong className="mt-1 block text-3xl">
                     {
                       scoped.filter((t) => s === "All tasks" || t.status === s)
@@ -396,7 +371,7 @@ export default function Register() {
                 />
               </div>
               {!shown.length && (
-                <div className="py-12 text-center text-slate-500">
+                <div className="py-12 text-center text-muted">
                   <ClipboardList className="mx-auto mb-4" />
                   {tasks.length
                     ? "No matching tasks"
@@ -406,11 +381,11 @@ export default function Register() {
               {shown.map((t) => (
                 <button
                   key={t.id}
-                  className="grid w-full items-center gap-3 border-t py-4 text-left hover:bg-slate-50 md:grid-cols-[2fr_1fr_1fr_1fr]"
+                  className="allocation-row focus-ring grid w-full items-center gap-3 text-left md:grid-cols-[2fr_1fr_1fr_1fr]"
                   onClick={() => open("Update allocation", t)}
                 >
                   <span className="min-w-0 break-words">
-                    <span className="mb-1 block text-xs font-bold text-indigo-700">
+                    <span className="mb-2 flex flex-wrap gap-1.5 text-xs font-bold text-accentStrong">
                       {[
                         t.category,
                         t.assigned,
@@ -418,10 +393,10 @@ export default function Register() {
                         t.source_row ? "Row " + t.source_row : "",
                       ]
                         .filter(Boolean)
-                        .join(" · ")}
+                        .map((label) => <span key={label} className="allocation-chip">{label}</span>)}
                     </span>
                     <strong className="whitespace-pre-line">{t.task}</strong>
-                    <span className="block truncate text-sm text-slate-500">
+                    <span className="block truncate text-sm text-muted">
                       {[...t.history].reverse().find((h) => h.feedback)
                         ?.feedback || "Add feedback"}
                     </span>
@@ -452,7 +427,7 @@ export default function Register() {
             <form
               role="dialog"
               aria-label={mode}
-              className="w-full max-w-lg space-y-4 overflow-y-auto bg-white p-6"
+              className="w-full max-w-lg space-y-4 overflow-y-auto bg-surface p-6"
               onSubmit={(e) => {
                 e.preventDefault();
                 save(
@@ -597,7 +572,7 @@ export default function Register() {
                               {fields
                                 .map((f) => r[f])
                                 .filter(Boolean)
-                                .join(" · ")}
+                                .map((label) => <span key={label} className="allocation-chip">{label}</span>)}
                             </p>
                           ))}
                         </>
@@ -709,9 +684,11 @@ export default function Register() {
                       key={i}
                       className="break-words border-t pt-3 text-sm"
                     >
-                      <strong>{h.author}</strong> ·{" "}
+                      {h.author && (
+                        <><strong>{h.author}</strong> · </>
+                      )}
                       {new Date(h.at).toLocaleString()}
-                      <p className="text-slate-500">
+                      <p className="text-muted">
                         {h.task} · {h.owner} · {h.status} ·{" "}
                         {h.due || "No deadline"}
                       </p>

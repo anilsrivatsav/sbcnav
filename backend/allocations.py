@@ -1,27 +1,20 @@
 """Team work register, separate from sanctioned works."""
-import os
-import secrets
 from datetime import date, datetime, timezone
 from typing import Annotated, Literal
 
 import sqlalchemy as sa
-from fastapi import APIRouter, Body, Depends, Header, HTTPException, Response
+from fastapi import APIRouter, Body, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from database import SessionLocal
 from models import WorkAllocation
 
 
-def authorize(response: Response, authorization: str = Header(default="")):
+def prevent_caching(response: Response):
     response.headers["Cache-Control"] = "private, no-store"
-    key = os.getenv("WORK_ALLOCATION_KEY")
-    if not key:
-        raise HTTPException(503, "Set WORK_ALLOCATION_KEY on the API server to enable this register.")
-    if not secrets.compare_digest(authorization.encode(), f"Bearer {key}".encode()):
-        raise HTTPException(401, "Check the team access key.")
 
 
-router = APIRouter(prefix="/api/work-allocation", dependencies=[Depends(authorize)])
+router = APIRouter(prefix="/api/work-allocation", dependencies=[Depends(prevent_caching)])
 records = WorkAllocation.__table__
 
 
@@ -36,7 +29,7 @@ class Assignment(BaseModel):
     due: date | None = None
     status: Literal["Assigned", "In progress", "Completed"] = "Assigned"
     feedback: str = Field(default="", max_length=4000)
-    author: str = Field(min_length=1, max_length=150)
+    author: str = Field(default="", max_length=150)
 
 
 def serialize(item, history):

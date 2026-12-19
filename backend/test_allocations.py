@@ -18,17 +18,27 @@ class AllocationTests(unittest.TestCase):
         self.addCleanup(engine.dispose)
         records.create(engine)
         self.enterContext(patch("allocations.SessionLocal", sessionmaker(engine)))
-        self.enterContext(patch.dict(os.environ, WORK_ALLOCATION_KEY="testing"))
         app = FastAPI()
         app.include_router(router)
-        self.api = TestClient(app, headers={"Authorization": "Bearer testing"})
+        self.api = TestClient(app)
         self.path = "/api/work-allocation"
         self.task = dict(task="Inspect", owner="Team A", author="Office")
 
-    def test_protected(self):
-        self.assertEqual(self.api.get(self.path, headers={"Authorization": ""}).status_code, 401)
+    def test_register_opens_without_credentials(self):
         with patch.dict(os.environ, WORK_ALLOCATION_KEY=""):
-            self.assertEqual(self.api.get(self.path).status_code, 503)
+            response = self.api.get(self.path)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["cache-control"], "private, no-store")
+        self.assertEqual(response.json(), [])
+
+    def test_updates_without_a_name_preserve_history(self):
+        item = dict(task="Inspect", owner="Team A")
+        self.assertEqual(self.api.post(self.path, json=[item]).status_code, 201)
+        self.assertEqual(self.api.put(self.path + "/1/1", json=dict(item, status="Completed", feedback="Checked")).status_code, 200)
+        row = self.api.get(self.path).json()[0]
+        self.assertEqual(len(row["history"]), 2)
+        self.assertEqual(row["history"][-1]["author"], "")
+        self.assertEqual(row["history"][-1]["feedback"], "Checked")
 
     def test_atomic_import_and_concurrent_feedback(self):
         bad = [self.task, dict(self.task, owner=" ")]

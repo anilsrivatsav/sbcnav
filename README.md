@@ -75,15 +75,12 @@ See [MCDO.md](MCDO.md) for setup, recovery and production verification.
 
 Open the sidebar link or visit `/work-allocation`. This team register uses
 PostgreSQL independently of Sanctioned Works. Run `alembic upgrade head`
-from backend before starting the updated API. Set `WORK_ALLOCATION_KEY`
-to a long random ASCII value in the backend environment (or .env.docker for
-Compose) and restart the API. Without it the register returns 503. Keep
-the key out of Git and frontend build variables. Use HTTPS, allow the
-Vercel origin in CORS_ORIGINS and build the frontend with NEXT_PUBLIC_API_URL
-pointing at that API. Deploy both components.
-
-All key holders can read and edit all entries. Names are self-reported.
-Rotate the key when access changes. The browser requires it again on reload.
+from backend before starting the updated API. The register opens directly
+without a name or team access key. Anyone who can reach the API can read
+and edit entries. Updates retain their timestamps, task changes and feedback;
+new updates do not require an author name. Existing named history is preserved.
+Use HTTPS, allow the Vercel origin in CORS_ORIGINS and build the frontend with
+NEXT_PUBLIC_API_URL pointing at that API. Deploy both components.
 
 For a one-time migration, download the desired sheet tab as UTF-8 CSV.
 Use Import CSV, check the column selections and preview, then confirm.

@@ -176,7 +176,7 @@ const workReportType = (row) => {
 const workDeletionRecommended = (row) => /proposal dropped|proposed for deletion|recommended for deletion|work deleted|deletion recommended/i.test(`${row.remarks || ""} ${row.engg_remarks || ""} ${row.status || ""}`);
 
 const buttonClasses = {
-  primary: "border border-accent bg-accent text-white shadow-raised hover:bg-accentStrong active:shadow-pressed",
+  primary: "glass-primary text-white active:shadow-pressed",
   secondary: "soft-control text-ink hover:border-accent hover:text-accentStrong active:shadow-pressed",
   ghost: "border border-transparent text-muted hover:border-line hover:bg-surfaceStrong hover:text-ink",
   danger: "soft-control border-red-400/70 text-red-600 hover:bg-red-500/10 active:shadow-pressed",
@@ -187,7 +187,7 @@ function Button({ children, variant = "primary", size = "md", className = "", ..
     <button
       type="button"
       className={cx(
-        "focus-ring inline-flex items-center justify-center gap-2 rounded-md font-extrabold transition disabled:cursor-not-allowed disabled:opacity-60",
+        "focus-ring inline-flex items-center justify-center gap-2 rounded-full font-extrabold transition disabled:cursor-not-allowed disabled:opacity-60",
         size === "sm" ? "h-8 px-2.5 text-[11px]" : "h-10 px-3 text-sm",
         buttonClasses[variant],
         className,
@@ -256,7 +256,7 @@ function Tabs({ tabs, value, onChange }) {
             type="button"
             onClick={() => onChange(tab.value)}
             className={cx(
-              "focus-ring inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-[11px] font-black uppercase tracking-[0.08em] transition",
+              "focus-ring inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[11px] font-black uppercase tracking-[0.08em] transition",
               active ? "bg-accent text-white shadow-raised" : "text-muted hover:bg-surfaceStrong hover:text-ink",
             )}
           >
@@ -271,14 +271,14 @@ function Tabs({ tabs, value, onChange }) {
 
 function Card({ icon: Icon, label, value, subtext, onClick }) {
   const content = (
-    <div className={cx("soft-surface min-w-0 rounded-lg border p-2.5 transition sm:p-3", onClick ? "hover:-translate-y-0.5 hover:border-accent/50" : "hover:-translate-y-0.5 hover:border-accent/40")}>
+    <div className={cx("metric-card soft-surface min-w-0 rounded-2xl border p-4 transition sm:p-5", onClick ? "hover:-translate-y-0.5 hover:border-accent/50" : "hover:-translate-y-0.5 hover:border-accent/40")}>
       <div className="flex items-center justify-between gap-3">
         <div>
           <div className="text-xs font-semibold text-muted">{label}</div>
-          <div className="mt-0.5 truncate text-lg font-black text-ink sm:text-xl">{value}</div>
+          <div className="mt-2 truncate text-2xl font-black tracking-tight text-ink sm:text-3xl">{value}</div>
         </div>
-        <div className="soft-raised rounded-md border border-accent/20 bg-accentSoft p-1.5 text-accentStrong">
-          <Icon size={15} />
+        <div className="soft-raised rounded-2xl border border-accent/20 bg-accentSoft p-2.5 text-accentStrong">
+          <Icon size={19} />
         </div>
       </div>
       <div className="mt-1 line-clamp-1 text-[11px] font-semibold text-muted">{subtext}</div>
@@ -289,7 +289,7 @@ function Card({ icon: Icon, label, value, subtext, onClick }) {
 
 function Panel({ title, subtitle, action, children }) {
   return (
-    <section className="soft-surface rounded-lg border p-3 sm:p-4">
+    <section className="soft-surface rounded-2xl border p-4 sm:p-5">
       <div className="flex items-start justify-between gap-4">
         <div>
           <h2 className="text-base font-bold tracking-tight text-ink">{title}</h2>
@@ -2548,16 +2548,16 @@ export default function Page() {
             <NavButton active={view === "ai"} icon={Bot} label="Ask AI" hint="Talk to any table safely" onClick={() => setView("ai")} />
             <NavButton active={view === "settings"} icon={SettingsIcon} label="Settings" hint="Fetch, sync, import, and database controls" onClick={() => setView("settings")} />
           </nav>
-          <Link href="/eauction" aria-label="Auction scheduler" title="Auction scheduler" className="focus-ring mt-4 inline-flex h-10 w-10 items-center justify-center rounded-lg border border-line bg-white text-accent hover:bg-emerald-50">
+          <Link href="/eauction" aria-label="Auction scheduler" title="Auction scheduler" className="focus-ring mt-4 inline-flex h-10 w-10 items-center justify-center rounded-lg border border-line bg-surface/70 text-accent hover:bg-emerald-50">
             <CalendarDays size={20} aria-hidden="true" />
           </Link>
-          <Link href="/deskflow" aria-label="Deskflow" title="Deskflow" className="focus-ring ml-2 mt-4 inline-flex h-10 w-10 items-center justify-center rounded-lg border border-line bg-white text-accent hover:bg-emerald-50">
+          <Link href="/deskflow" aria-label="Deskflow" title="Deskflow" className="focus-ring ml-2 mt-4 inline-flex h-10 w-10 items-center justify-center rounded-lg border border-line bg-surface/70 text-accent hover:bg-emerald-50">
             <LockKeyhole size={20} aria-hidden="true" />
           </Link>
-          <Link href="/eq" aria-label="Emergency Quota forms" title="Emergency Quota forms" className="focus-ring ml-2 mt-4 inline-flex h-10 w-10 items-center justify-center rounded-lg border border-line bg-white text-accent hover:bg-emerald-50">
+          <Link href="/eq" aria-label="Emergency Quota forms" title="Emergency Quota forms" className="focus-ring ml-2 mt-4 inline-flex h-10 w-10 items-center justify-center rounded-lg border border-line bg-surface/70 text-accent hover:bg-emerald-50">
             <FileText size={20} aria-hidden="true" />
           </Link>
-          <Link href="/work-allocation" className="focus-ring mt-3 block rounded-lg border border-line bg-white p-2 text-center text-sm font-semibold text-accent">Work Allocation &amp; Feedback</Link>
+          <Link href="/work-allocation" className="focus-ring mt-3 block rounded-lg border border-line bg-surface/70 p-3 text-center text-sm font-semibold text-accent">Work Allocation &amp; Feedback</Link>
           <div className="mt-5 grid gap-2">
             <ThemeToggle theme={theme} onToggle={toggleTheme} />
           </div>
@@ -2569,13 +2569,13 @@ export default function Page() {
         </aside>
 
         <section className="soft-scroll min-w-0 space-y-4 px-3 py-3 sm:px-5 sm:py-4 lg:h-full lg:overflow-auto lg:px-8 lg:py-6">
-          <div className="creative-hero soft-surface rounded-xl border p-2.5 sm:p-3">
+          <div className="creative-hero soft-surface rounded-2xl border p-5 sm:p-6">
             <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
               <div className="flex min-w-0 items-start gap-3">
                 <button type="button" aria-label="Open navigation" onClick={() => setNavigationOpen(true)} className="focus-ring soft-control mt-0.5 shrink-0 rounded-lg p-2.5 text-ink lg:hidden"><Menu size={20} /></button>
                 <div className="min-w-0">
                   <Breadcrumbs title={viewConfig.title} />
-                  <h1 className="mt-1 truncate text-xl font-black tracking-tight text-ink sm:text-2xl">{viewConfig.title}</h1>
+                  <h1 className="mt-2 truncate text-2xl font-black tracking-tight text-ink sm:text-3xl">{viewConfig.title}</h1>
                   <p className="mt-1 max-w-3xl text-sm text-muted">{viewConfig.subtitle}</p>
                 </div>
               </div>
