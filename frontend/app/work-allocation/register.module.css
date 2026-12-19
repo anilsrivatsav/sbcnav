@@ -302,7 +302,22 @@
   box-shadow: inset 0 0 0 1px rgb(var(--color-line) / 0.8);
 }
 .tdc {
+  white-space: nowrap;
   background: rgb(var(--color-pastel-peach));
+}
+.dueField {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: center;
+  gap: 0.5rem;
+  margin-right: auto;
+  width: min(100%, 13rem);
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.dueField input {
+  min-width: 0;
 }
 .dialog {
   margin: auto;
@@ -315,6 +330,9 @@
   border-radius: 1.4rem;
   box-shadow: var(--shadow-overlay);
   overflow-wrap: anywhere;
+}
+.dialog.unlock {
+  width: min(24rem, 94vw);
 }
 .dialog::backdrop {
   background: rgb(20 15 55 / 0.32);

@@ -14,9 +14,8 @@ import {
   feedbackByDate,
   feedbackHistory,
   feedbackPreview,
-  draft,
   groupWorks,
-  type Entry,
+  type Feedback,
   type Work,
 } from "./register";
 import { input, button, primary } from "./controls";
@@ -157,7 +156,7 @@ type TableProps = {
   works: Work[];
   open: (action: WorkAction, work: Work) => void;
   busy: boolean;
-  saveFeedback: (work: Work, entry: Entry) => Promise<boolean>;
+  saveFeedback: (work: Work, entry: Feedback) => Promise<boolean>;
 };
 
 function WorkRow({
@@ -166,9 +165,7 @@ function WorkRow({
   busy,
   saveFeedback,
 }: Omit<TableProps, "works"> & { work: Work }) {
-  const [entry, setEntry] = useState<{ feedback: string; due?: string } | null>(
-    null,
-  );
+  const [entry, setEntry] = useState<Feedback | null>(null);
   const name = work.source_row ? "Excel row " + work.source_row : work.task;
   return (
     <tr className={styles.assignment}>
@@ -192,8 +189,7 @@ function WorkRow({
             className="mt-3 grid gap-2"
             onSubmit={async (e) => {
               e.preventDefault();
-              if (await saveFeedback(work, { ...draft(work), ...entry }))
-                setEntry(null);
+              if (await saveFeedback(work, entry)) setEntry(null);
             }}
           >
             <textarea
@@ -209,8 +205,8 @@ function WorkRow({
               onChange={(e) => setEntry({ ...entry, feedback: e.target.value })}
             />
             <div className="flex flex-wrap items-center justify-end gap-2">
-              <label className="mr-auto flex items-center gap-2 text-xs font-semibold">
-                TDC
+              <label className={styles.dueField}>
+                <span>TDC</span>
                 <input
                   className={input}
                   type="date"
@@ -250,9 +246,8 @@ function WorkRow({
               aria-label={"Add feedback for " + name}
               title="Add feedback"
               aria-expanded={!!entry}
-              onClick={() =>
-                setEntry(entry || { feedback: "" })
-              }
+              disabled={busy}
+              onClick={() => setEntry(entry || { feedback: "" })}
             >
               <MessageSquarePlus size={17} />
             </button>
@@ -261,6 +256,7 @@ function WorkRow({
             className="focus-ring"
             aria-label={"View " + name}
             title="View details and history"
+            disabled={busy}
             onClick={() => open("Work details", work)}
           >
             <Eye size={16} />
@@ -270,6 +266,7 @@ function WorkRow({
               className="focus-ring"
               aria-label={"Restore " + name}
               title="Restore work"
+              disabled={busy}
               onClick={() => open("Restore work", work)}
             >
               <RotateCcw size={16} /> Restore
@@ -280,7 +277,7 @@ function WorkRow({
                 className="focus-ring"
                 aria-label={"Edit " + name}
                 title="Edit work"
-                disabled={!!entry}
+                disabled={busy || !!entry}
                 onClick={() => open("Edit work", work)}
               >
                 <Pencil size={15} />
@@ -289,7 +286,7 @@ function WorkRow({
                 className="focus-ring"
                 aria-label={"Delete " + name}
                 title="Delete work"
-                disabled={!!entry}
+                disabled={busy || !!entry}
                 onClick={() => open("Delete work", work)}
               >
                 <Trash2 size={15} />

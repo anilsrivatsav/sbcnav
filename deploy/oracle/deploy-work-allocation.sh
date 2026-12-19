@@ -48,6 +48,7 @@ FROM $base
 COPY backend/app.py backend/models.py backend/allocations.py backend/test_allocations.py /app/
 COPY backend/alembic/versions/ /app/alembic/versions/
 DOCKER
+printf '%s\n' database-before.dump backend.service.before > "$work/.dockerignore"
 docker build --network=none -t "$image" "$work"
 docker run --rm --memory=512m --entrypoint python -e DATABASE_URL=sqlite:///:memory: "$image" -m unittest test_allocations -q
 # Apply additive migrations before restarting the existing service.

@@ -83,7 +83,7 @@ export function WorkEditor({
       </div>
       <div className="grid grid-cols-2 gap-3">
         <label>
-          TDC
+          <span className="whitespace-nowrap">TDC</span>
           <input
             type="date"
             className={input}

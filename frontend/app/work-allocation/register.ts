@@ -1,5 +1,7 @@
 export const statuses = ["Assigned", "In progress", "Completed"];
 
+export type Feedback = { feedback: string; due?: string };
+
 export type Entry = {
   category: string;
   section: string;
@@ -19,7 +21,7 @@ export type Work = Omit<Entry, "feedback" | "due" | "assigned" | "section"> & {
   id: number;
   version: number;
   deleted_at?: string;
-  history: (Entry & { at: string; author: string })[];
+  history: { feedback: string; at: string; author: string }[];
 };
 
 export const empty: Entry = {

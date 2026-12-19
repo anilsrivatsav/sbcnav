@@ -76,9 +76,17 @@ See [MCDO.md](MCDO.md) for setup, recovery and production verification.
 Open the sidebar link or visit `/work-allocation`. This team register uses
 PostgreSQL independently of Sanctioned Works. Run `alembic upgrade head`
 from backend before starting the updated API. The register opens directly
-without a name or team access key. Anyone who can reach the API can read
-and edit entries. Updates retain their timestamps, task changes and feedback;
-new updates do not require an author name. Existing named history is preserved.
+without a name or team access key. Anyone can read the active register and
+post feedback with an optional TDC. Adding, importing, viewing full records,
+editing, deleting and accessing Trash require the shared password. Configure
+`WORK_ALLOCATION_PASSWORD_HASH` on the API host. Without it these actions
+are disabled. Generate the value from the backend directory using a long
+random URL-safe password and restart the API after updating its environment.
+
+```sh
+DATABASE_URL=sqlite:///:memory: python -c 'from allocations import password_hash; from getpass import getpass; print(password_hash(getpass()))'
+```
+
 Use HTTPS, allow the Vercel origin in CORS_ORIGINS and build the frontend with
 NEXT_PUBLIC_API_URL pointing at that API. Deploy both components.
 

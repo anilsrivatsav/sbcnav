@@ -6,6 +6,7 @@ import {
   ArrowLeft,
   ChartNoAxesColumn,
   List,
+  LockKeyhole,
   Plus,
   RefreshCw,
   Trash2,
@@ -18,23 +19,28 @@ import { WorkTable, type WorkAction } from "./WorkTable";
 import { WorkEditor, Details } from "./WorkEditor";
 import { FiltersBar } from "./FiltersBar";
 import { ImportForm, type ImportMode } from "./ImportForm";
-import { button, primary } from "./controls";
+import { button, input, primary } from "./controls";
 import {
   allWorks,
   filterWorks,
   type Entry,
+  type Feedback,
   type Work,
   type Filters,
 } from "./register";
 import styles from "./register.module.css";
 
-type Mode = WorkAction | ImportMode | "New work" | "";
+type Mode = WorkAction | ImportMode | "New work" | "Trash" | "";
 type View = "Summary" | "All works" | "Trash";
 
-async function request(path = "", method = "GET", body?: unknown) {
+async function request(path = "", method = "GET", body?: unknown, password = "") {
   const result = await fetch(API_URL + "/api/work-allocation" + path, {
     method,
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      ...(password && { Authorization: "Bearer " + password }),
+    },
+    redirect: "error",
     body: JSON.stringify(body),
     cache: "no-store",
   });
@@ -59,6 +65,7 @@ export default function Register() {
   const [view, setView] = useState<View>("Summary");
   const [filters, setFilters] = useState<Filters>(allWorks);
   const [mode, setMode] = useState<Mode>("");
+  const [password, setPassword] = useState("");
   const [selected, select] = useState<Work>();
   const [error, fail] = useState("");
   const [busy, setBusy] = useState(false);
@@ -95,27 +102,55 @@ export default function Register() {
       setBusy(false);
     }
   }
-  async function reload(withTrash = view === "Trash") {
+  async function reload() {
     setTasks(await request());
-    if (withTrash) setTrash(await request("?deleted=true"));
   }
   function show(values: Partial<Filters>) {
+    setTrash([]);
     setFilters({ ...allWorks, ...values });
     setView("All works");
     window.scrollTo({ top: 0, behavior: "instant" });
   }
   function open(next: Mode, work?: Work) {
     fail("");
+    setPassword("");
     select(work);
     setMode(next);
   }
-  async function afterChange() {
+  function unlock(value: string) {
+    run(async () => {
+      if (mode === "Trash") {
+        setTrash(await request("?deleted=true", "GET", undefined, value));
+        setFilters(allWorks);
+        setView("Trash");
+        open("");
+        return;
+      }
+      if (selected) {
+        select(await request(versionPath(selected), "GET", undefined, value));
+      } else {
+        await request("/authorize", "POST", undefined, value);
+      }
+      setPassword(value);
+    });
+  }
+  async function afterChange(restored?: Work) {
+    if (restored) setTrash((rows) => rows.filter((row) => row.id !== restored.id));
     open("");
     try {
       await reload();
     } catch {
       fail("Saved. Refresh to load the latest register.");
     }
+  }
+  function saveFeedback(work: Work, entry: Feedback) {
+    return run(async () => {
+      await request(versionPath(work) + "/feedback", "POST", {
+        feedback: entry.feedback,
+        due: entry.due === "" ? null : entry.due,
+      });
+      await afterChange();
+    });
   }
   function save(items: Entry[], work?: Work) {
     return run(async () => {
@@ -124,9 +159,9 @@ export default function Register() {
         due: item.due || null,
         assigned: item.assigned || null,
       }));
-      if (work) await request(versionPath(work), "PUT", payload[0]);
+      if (work) await request(versionPath(work), "PUT", payload[0], password);
       else {
-        await request("", "POST", payload);
+        await request("", "POST", payload, password);
         show({});
       }
       await afterChange();
@@ -138,8 +173,10 @@ export default function Register() {
       await request(
         versionPath(work) + (restore ? "/restore" : ""),
         restore ? "POST" : "DELETE",
+        undefined,
+        password,
       );
-      await afterChange();
+      await afterChange(restore ? work : undefined);
     });
   }
 
@@ -183,7 +220,7 @@ export default function Register() {
               title="Refresh"
               aria-label="Refresh"
               disabled={busy || loading}
-              onClick={() => run(() => reload())}
+              onClick={() => view === "Trash" ? open("Trash") : run(reload)}
             >
               <RefreshCw
                 size={16}
@@ -244,13 +281,11 @@ export default function Register() {
                     aria-pressed={view === tab}
                     disabled={busy}
                     onClick={() => {
-                      if (tab === "Trash")
-                        run(async () => {
-                          setTrash(await request("?deleted=true"));
-                          setFilters(allWorks);
-                          setView(tab);
-                        });
-                      else if (tab === "Summary") setView(tab);
+                      if (tab === "Trash") open("Trash");
+                      else if (tab === "Summary") {
+                        setTrash([]);
+                        setView(tab);
+                      }
                       else show({});
                     }}
                   >
@@ -276,7 +311,7 @@ export default function Register() {
                     works={shown}
                     open={open}
                     busy={busy}
-                    saveFeedback={(work, entry) => save([entry], work)}
+                    saveFeedback={saveFeedback}
                   />
                 ) : (
                   <p className="p-10 text-center text-sm text-muted">
@@ -300,7 +335,7 @@ export default function Register() {
             e.preventDefault();
             if (!busy) open("");
           }}
-          className={styles.dialog}
+          className={styles.dialog + (password ? "" : " " + styles.unlock)}
         >
           <div className="mb-4 flex items-center justify-between gap-3">
             <h2 id="work-dialog" className="text-xl font-bold">
@@ -316,7 +351,38 @@ export default function Register() {
             </button>
           </div>
           {alert}
-          {mode === "Import Excel" || mode === "Import CSV" ? (
+          {!password ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const field = e.currentTarget.elements.namedItem("password") as HTMLInputElement;
+                unlock(field.value);
+                field.select();
+              }}
+            >
+              <label className="block text-sm font-semibold">
+                Work allocation password
+                <input
+                  autoFocus
+                  type="password"
+                  name="password"
+                  autoComplete="current-password"
+                  className={input}
+                  maxLength={256}
+                  required
+                  readOnly={busy}
+                />
+              </label>
+              <div className="mt-5 flex justify-end gap-2">
+                <button type="button" className={button} disabled={busy} onClick={() => open("")}>
+                  Cancel
+                </button>
+                <button className={primary} disabled={busy}>
+                  <LockKeyhole size={15} /> {busy ? "Checking…" : "Unlock"}
+                </button>
+              </div>
+            </form>
+          ) : mode === "Import Excel" || mode === "Import CSV" ? (
             <ImportForm
               mode={mode}
               run={run}
