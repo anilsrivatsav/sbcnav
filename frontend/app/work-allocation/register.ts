@@ -110,7 +110,6 @@ export function filterWorks(
           [
             w.task,
             w.category,
-            w.section,
             w.owner,
             w.serial,
             w.due,
@@ -128,14 +127,20 @@ export function filterWorks(
     );
 }
 
-export function groupWorks(works: Work[], field: "category" | "owner") {
+export function groupWorks(
+  works: Work[],
+  field: "category" | "owner",
+  order: "total" | "register" = "total",
+) {
   const groups = new Map<string, Work[]>();
   for (const work of works) {
     const key = work[field];
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key)!.push(work);
   }
-  return [...groups.entries()].sort(
+  const entries = [...groups.entries()];
+  if (order === "register") return entries;
+  return entries.sort(
     ([a, left], [b, right]) => right.length - left.length || a.localeCompare(b),
   );
 }

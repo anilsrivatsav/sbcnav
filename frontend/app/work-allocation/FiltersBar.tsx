@@ -91,7 +91,7 @@ export function FiltersBar({
           <input
             type="search"
             className={input}
-            placeholder="Description, section or feedback"
+            placeholder="Description or feedback"
             value={filters.query}
             onChange={(e) => setFilters({ ...filters, query: e.target.value })}
           />

@@ -65,6 +65,19 @@ test("no subject is selectable and both summaries include every work", () => {
     }
   }
 });
+test("subject headings follow register order and combine officers without losing rows", () => {
+  const another = { ...row, owner: "ACM", task: "Follow up" };
+  const works = [other, row, another];
+  assert.deepEqual(groupWorks(works, "category", "register"), [
+    ["", [other]],
+    ["Freight", [row, another]],
+  ]);
+  assert.equal(groupWorks(works, "category")[0][0], "Freight");
+});
+test("hidden section values do not produce search matches", () => {
+  const work = { ...row, section: "Commercial" };
+  assert.deepEqual(filterWorks([work], { ...allWorks, query: "Commercial" }), []);
+});
 test("search includes older feedback and combines with both filters", () => {
   const filters = {
     ...allWorks,

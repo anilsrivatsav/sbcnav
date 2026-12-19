@@ -15,6 +15,7 @@ import {
   feedbackHistory,
   feedbackPreview,
   draft,
+  groupWorks,
   type Entry,
   type Work,
 } from "./register";
@@ -170,11 +171,8 @@ function WorkRow({
   );
   const name = work.source_row ? "Excel row " + work.source_row : work.task;
   return (
-    <tr>
-      <td data-label="Sl. No.">{work.serial || "—"}</td>
-      <td data-label="Subject">{work.category || "No subject"}</td>
-      <td data-label="Section">{work.section || "—"}</td>
-      <td data-label="Officer">{work.owner}</td>
+    <tr className={styles.assignment}>
+      <td>{work.serial || "—"}</td>
       <td>
         <button
           type="button"
@@ -309,25 +307,28 @@ export function WorkTable({ works, ...props }: TableProps) {
     <table className={styles.works} aria-label="Work allocations">
       <thead>
         <tr>
-          {[
-            "Sl. No.",
-            "Subject",
-            "Section",
-            "Officer",
-            "Work description",
-            "Actions",
-          ].map((label) => (
-            <th key={label} scope="col">
-              {label}
-            </th>
-          ))}
+          <th scope="col">Sl. No.</th>
+          <th scope="col">Work description</th>
+          <th scope="col">Actions</th>
         </tr>
       </thead>
-      <tbody>
-        {works.map((work) => (
-          <WorkRow key={work.id} work={work} {...props} />
-        ))}
-      </tbody>
+      {groupWorks(works, "category", "register").map(([subject, rows]) => (
+        <tbody key={subject}>
+          <tr className={styles.subject}>
+            <th scope="rowgroup" colSpan={3}>
+              <div>
+                {subject || "No subject"}
+                <span>
+                  {rows.length} {rows.length === 1 ? "work" : "works"}
+                </span>
+              </div>
+            </th>
+          </tr>
+          {rows.map((work) => (
+            <WorkRow key={work.id} work={work} {...props} />
+          ))}
+        </tbody>
+      ))}
     </table>
   );
 }

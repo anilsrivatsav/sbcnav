@@ -31,7 +31,6 @@ export function WorkEditor({
   );
   const fields = [
     ["category", "Subject", categories],
-    ["section", "Section", []],
     ["owner", "Officer", officers],
   ] as const;
   return (
@@ -44,10 +43,7 @@ export function WorkEditor({
     >
       <div className="grid gap-3 sm:grid-cols-2">
         {fields.map(([field, label, defaults]) => (
-          <label
-            key={field}
-            className={field === "category" ? "sm:col-span-2" : ""}
-          >
+          <label key={field}>
             {label}
             <input
               className={input}
@@ -137,7 +133,6 @@ export function Details({ work }: { work: Work }) {
       <dl className="mb-5 flex flex-wrap gap-x-6 gap-y-3">
         {Object.entries({
           Subject: work.category || "No subject",
-          Section: work.section || "—",
           Officer: work.owner,
           "Sl. No.": work.serial,
           "Excel row": work.source_row,

@@ -11,7 +11,6 @@ const fields = [
   "status",
   "feedback",
   "category",
-  "section",
 ] as const;
 const labels = [
   "Work description",
@@ -20,7 +19,6 @@ const labels = [
   "Status",
   "Feedback",
   "Subject",
-  "Section",
 ];
 
 export type ImportMode = "Import CSV" | "Import Excel";
@@ -59,7 +57,6 @@ export function ImportForm({
       /^status$/i,
       /^(feedback|remarks|comments)$/i,
       /^(subject|category)$/i,
-      /^section$/i,
     ];
     const indices = patterns.map((p) =>
       head.findIndex((h) => p.test(h.trim())),
@@ -88,7 +85,6 @@ export function ImportForm({
       r.task.length > 2000 ||
       r.owner.length > 150 ||
       r.category.length > 150 ||
-      r.section.length > 150 ||
       r.feedback.length > 4000 ||
       !statuses.includes(r.status) ||
       (r.due &&
