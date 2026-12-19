@@ -113,13 +113,11 @@ class MobileApi {
       );
 
   Future<Map<String, dynamic>> contracts(
-          {String status = 'all', String? search}) =>
+          {String status = 'all', String? search, int page = 1}) =>
       _request(
         () => _dio.get('/api/contracts', queryParameters: {
           'status': status,
-          'page': 1,
-          // The Publicity registry currently contains 180 rows. Filtering a
-          // truncated first page made Android counts disagree with PostgreSQL.
+          'page': page,
           'page_size': 1000,
           if (search != null && search.trim().isNotEmpty)
             'search': search.trim(),

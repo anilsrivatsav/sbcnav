@@ -25,6 +25,9 @@ android {
         versionName = flutter.versionName
     }
 
+    // Compress native libraries for direct APK downloads. Android extracts them at install.
+    packaging.jniLibs.useLegacyPackaging = true
+
     buildTypes {
         release {
             // TODO: Add your own signing config for the release build.

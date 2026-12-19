@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -8,6 +7,8 @@ import '../../data/sync/sync_service.dart';
 import '../../shared/widgets.dart';
 import '../reports/report_pdf_export.dart';
 import 'contract_filters.dart';
+import 'publicity.dart';
+import 'contract_detail_screen.dart';
 
 class ContractsScreen extends ConsumerStatefulWidget {
   const ContractsScreen({super.key});
@@ -18,7 +19,7 @@ class ContractsScreen extends ConsumerStatefulWidget {
 
 class _ContractsScreenState extends ConsumerState<ContractsScreen> {
   String _family = 'catering';
-  String _publicityStatus = 'all';
+  String _publicityStatus = 'running';
   String _policy = 'all';
   String _asset = 'all';
   String _cateringView = 'active';
@@ -43,28 +44,13 @@ class _ContractsScreenState extends ConsumerState<ContractsScreen> {
   Future<Map<String, dynamic>> _load() async {
     final api = ref.read(mobileApiProvider);
     final database = ref.read(databaseProvider);
-    final saved = await database.metadata('publicity_contracts_json');
-    List<dynamic> publicity =
-        saved == null ? const [] : jsonDecode(saved) as List;
-    if (_family == 'publicity') {
-      try {
-        final page = await api.contracts(status: 'all');
-        final rows = page['items'] as List? ?? const [];
-        if ((page['pagination'] as Map?)?['total'] != rows.length) {
-          throw StateError('Incomplete contract registry. Saved data kept.');
-        }
-        publicity =
-            rows.whereType<Map>().where(isPublicityRegistryContract).toList();
-        await database.setMetadata(
-            'publicity_contracts_json', jsonEncode(publicity));
-      } catch (_) {
-        if (saved == null) rethrow;
-      }
-    }
+    final publicity = _family == 'publicity'
+        ? await ref.refresh(publicityProvider.future)
+        : const <Map>[];
     final cachedUnits = await database.cateringUnits();
     return {
       'publicity': publicity,
-      'units': cachedUnits.isNotEmpty
+      'units': cachedUnits.isNotEmpty || _family == 'publicity'
           ? cachedUnits
           : (await api.cateringUnits())['items'] as List? ?? const [],
     };
@@ -82,7 +68,7 @@ class _ContractsScreenState extends ConsumerState<ContractsScreen> {
       _query = '';
       _searchController.clear();
       if (_family == 'publicity') {
-        _publicityStatus = 'all';
+        _publicityStatus = 'running';
         _policy = 'all';
         _asset = 'all';
       } else {
@@ -121,6 +107,8 @@ class _ContractsScreenState extends ConsumerState<ContractsScreen> {
         final units = (snapshot.data?['units'] as List? ?? const [])
             .whereType<Map>()
             .toList(growable: false);
+        final runningPublicityCount =
+            filterPublicityContracts(publicity, status: 'running').length;
         final policies = publicity
             .map((row) => '${row['policy_code'] ?? ''}'.trim())
             .where((value) => value.isNotEmpty)
@@ -173,7 +161,7 @@ class _ContractsScreenState extends ConsumerState<ContractsScreen> {
                           style: Theme.of(context).textTheme.bodyMedium),
                     ])),
                 IconButton.filledTonal(
-                    tooltip: 'Refresh Oracle data',
+                    tooltip: 'Refresh contracts',
                     onPressed: _refresh,
                     icon: const Icon(Icons.refresh_rounded)),
               ]),
@@ -184,7 +172,7 @@ class _ContractsScreenState extends ConsumerState<ContractsScreen> {
                       value: 'publicity',
                       icon: const Icon(Icons.campaign_outlined),
                       label: Text(_family == 'publicity'
-                          ? 'Publicity (${publicity.length})'
+                          ? 'Publicity ($runningPublicityCount running)'
                           : 'Publicity')),
                   ButtonSegment(
                       value: 'catering',
@@ -477,6 +465,8 @@ class _PublicityContractCard extends StatelessWidget {
         row['contractor'] is Map ? row['contractor'] as Map : const {};
     final assets = contractAssetLabels(row);
     return _ContractPanel(
+      onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+          builder: (_) => ContractDetailScreen(record: row, isPublicity: true))),
       title: "${row['contract_name'] ?? 'Unnamed contract'}",
       subtitle:
           "${row['contract_number'] ?? 'No contract number'} · ${contractor['legal_name'] ?? 'No contractor'}",
@@ -505,6 +495,8 @@ class _CateringContractCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => _ContractPanel(
+        onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+            builder: (_) => ContractDetailScreen(record: row, isPublicity: false))),
         title:
             "${row['unit_no'] ?? 'Unnamed unit'} · ${row['type_of_unit'] ?? 'Catering'}",
         subtitle: "${row['licensee_name'] ?? 'No licensee'}",
@@ -530,10 +522,12 @@ class _CateringContractCard extends StatelessWidget {
 class _ContractPanel extends StatelessWidget {
   const _ContractPanel(
       {required this.title,
+      required this.onTap,
       required this.subtitle,
       required this.status,
       required this.facts});
   final String title;
+  final VoidCallback onTap;
   final String subtitle;
   final String status;
   final List<Widget> facts;
@@ -542,6 +536,8 @@ class _ContractPanel extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.only(bottom: 12),
         child: GlassPanel(
+          onTap: onTap,
+          semanticLabel: 'View details for $title',
           padding: const EdgeInsets.all(16),
           child:
               Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -559,6 +555,12 @@ class _ContractPanel extends StatelessWidget {
             Text(subtitle, style: Theme.of(context).textTheme.bodySmall),
             const SizedBox(height: 12),
             Wrap(spacing: 8, runSpacing: 8, children: facts),
+            const SizedBox(height: 8),
+            Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+              Text('View full details',
+                  style: Theme.of(context).textTheme.labelLarge),
+              const Icon(Icons.chevron_right_rounded, size: 20),
+            ]),
           ]),
         ),
       );

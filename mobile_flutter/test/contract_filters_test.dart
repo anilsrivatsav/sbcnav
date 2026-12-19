@@ -4,30 +4,36 @@ import 'package:rail_inspect/features/contracts/contract_filters.dart';
 void main() {
   test('Publicity uses the same e-auction source boundary as Next.js', () {
     expect(
-        isPublicityRegistryContract({
-          'source': {'system': 'e_auction'},
-          'contract_name': 'Parking'
-        }),
-        isTrue);
+      isPublicityRegistryContract({
+        'source': {'system': 'e_auction'},
+        'contract_name': 'Parking',
+      }),
+      isTrue,
+    );
     expect(
-        isPublicityRegistryContract({
-          'source': {'system': 'E-Auction'},
-          'contract_family': 'other'
-        }),
-        isTrue);
+      isPublicityRegistryContract({
+        'source': {'system': 'E-Auction'},
+        'contract_family': 'other',
+      }),
+      isTrue,
+    );
     expect(
-        isPublicityRegistryContract({
-          'source': {'system': 'legacy_catering'},
-          'contract_name': 'Advertisement'
-        }),
-        isFalse);
+      isPublicityRegistryContract({
+        'source': {'system': 'legacy_catering'},
+        'contract_name': 'Advertisement',
+      }),
+      isFalse,
+    );
     expect(
-        isPublicityRegistryContract({
-          'source': {'system': 'legacy_commercial'}
-        }),
-        isFalse);
+      isPublicityRegistryContract({
+        'source': {'system': 'legacy_commercial'},
+      }),
+      isFalse,
+    );
     expect(
-        isPublicityRegistryContract({'contract_name': 'Publicity'}), isFalse);
+      isPublicityRegistryContract({'contract_name': 'Publicity'}),
+      isFalse,
+    );
   });
   final publicity = <Map<String, dynamic>>[
     {
@@ -63,6 +69,22 @@ void main() {
     expect(filterPublicityContracts(publicity), hasLength(2));
   });
 
+  test('Running excludes expired contracts even if registry status lags', () {
+    final rows = [
+      {
+        'status': 'running',
+        'period': {'end': '2001-01-01'},
+      },
+      {'status': 'running', 'contract_upto': '31/12/2002'},
+      {
+        'status': 'running',
+        'period': {'end': '2999-12-31'},
+      },
+    ];
+    expect(filterPublicityContracts(rows), [rows.last]);
+    expect(filterPublicityContracts(rows, status: 'all'), hasLength(3));
+  });
+
   test('Policy matching uses exact values and contract-number tokens', () {
     final rows = filterPublicityContracts(publicity, policy: 'RDN');
     expect(rows, hasLength(1));
@@ -71,8 +93,10 @@ void main() {
 
   test('Station and asset matching compares complete asset labels', () {
     expect(filterPublicityContracts(publicity, asset: 'KPN'), hasLength(1));
-    expect(filterPublicityContracts(publicity, asset: 'Vertical Garden'),
-        hasLength(1));
+    expect(
+      filterPublicityContracts(publicity, asset: 'Vertical Garden'),
+      hasLength(1),
+    );
     expect(filterPublicityContracts(publicity, asset: 'Vertical'), isEmpty);
   });
 

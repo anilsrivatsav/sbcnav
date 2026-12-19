@@ -26,10 +26,10 @@ class ReferenceSyncBanner extends ConsumerWidget {
                   children: [
                 Text(
                     busy
-                        ? 'Updating from Oracle…'
+                        ? 'Updating data…'
                         : offline
                             ? 'Saved data · offline'
-                            : 'Oracle data · available offline',
+                            : 'Station data · available offline',
                     style: const TextStyle(
                         fontWeight: FontWeight.w700, fontSize: 12)),
                 Text(

@@ -4,6 +4,8 @@ import {
   feedbackByDate,
   feedbackHistory,
   feedbackPreview,
+  targetLabels,
+  measures,
   allWorks,
   filterWorks,
   groupWorks,
@@ -24,6 +26,14 @@ const row = {
   ],
 };
 const other = { ...row, category: "", owner: "DRM", history: [] };
+test("Excel TDCs are distinct, explicit and superseded by a saved date", () => {
+  const task =
+    "LOA 31-01-2026. TDC : 31.12.2026. TDC: 31-12-2026. TDC: 31-03.2027. TDC: 31-02-2027. TDC for completion - Dec 26.";
+  assert.deepEqual(targetLabels(task), ["31 Dec 2026", "31 Mar 2027", "Dec 26"]);
+  assert.deepEqual(targetLabels(task, "2026-12-20"), ["20 Dec 2026"]);
+  assert.equal(measures["With TDC"]({ ...row, task }), true);
+  assert.equal(measures["With TDC"](other), false);
+});
 test("new work is visible first and imported rows retain workbook order", () => {
   const last = { ...row, assigned: "2026-12-01", source_row: 9 };
   const first = { ...last, source_row: 3 };

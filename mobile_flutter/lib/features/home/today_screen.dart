@@ -5,6 +5,9 @@ import '../../data/local/app_database.dart';
 import '../../data/sync/sync_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../shared/widgets.dart';
+import '../allocations/allocation_screen.dart';
+import '../contracts/contract_filters.dart';
+import '../contracts/publicity.dart';
 import '../notifications/notifications_screen.dart';
 import '../settings/settings_screen.dart';
 
@@ -21,7 +24,6 @@ class _PortfolioData {
   const _PortfolioData({
     required this.stations,
     required this.units,
-    required this.contracts,
     required this.works,
     required this.amenities,
     required this.openWorks,
@@ -33,7 +35,6 @@ class _PortfolioData {
 
   final int stations;
   final int units;
-  final int contracts;
   final int works;
   final int amenities;
   final int openWorks;
@@ -56,7 +57,6 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
     final database = ref.read(databaseProvider);
     final rows = await database.stationOverviewRows();
     var units = 0;
-    var contracts = 0;
     var works = 0;
     var amenities = 0;
     var openWorks = 0;
@@ -74,7 +74,6 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
       ];
       final workRows = _asList(detail['works']);
       units += unitRows is List ? unitRows.length : 0;
-      contracts += contractRows.length;
       works += workRows.length;
       openWorks += workRows.where((item) {
         final status = '${item is Map ? item['status'] : ''}'.toLowerCase();
@@ -110,7 +109,6 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
     return _PortfolioData(
       stations: (totals['stations'] as num?)?.toInt() ?? rows.length,
       units: (totals['units'] as num?)?.toInt() ?? units,
-      contracts: contracts,
       works: (totals['works'] as num?)?.toInt() ?? works,
       amenities: amenities,
       openWorks: openWorks,
@@ -131,6 +129,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
     final busy = sync.isLoading || sync.asData?.value.busy == true;
     return RefreshIndicator(
       onRefresh: () async {
+        ref.invalidate(publicityProvider);
         _refresh();
         await _data;
       },
@@ -170,15 +169,17 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
               const SizedBox(height: 22),
               const _PortfolioHero(),
               const SizedBox(height: 18),
+              const AllocationLink(),
+              const SizedBox(height: 16),
               _SectionTitle(
                   title: 'Portfolio at a glance',
                   action: 'Reports',
-                  onTap: () => widget.onNavigate(3)),
+                  onTap: () => widget.onNavigate(4)),
               const SizedBox(height: 10),
               _KpiGrid(data: data),
               const SizedBox(height: 22),
               _AttentionPanel(
-                  data: data, onReports: () => widget.onNavigate(3)),
+                  data: data, onReports: () => widget.onNavigate(4)),
               const SizedBox(height: 22),
               AppButton(
                 expand: true,
@@ -244,7 +245,7 @@ class _PortfolioHeader extends StatelessWidget {
                 .headlineSmall
                 ?.copyWith(fontWeight: FontWeight.w900)),
         const SizedBox(height: 2),
-        Text('Station portfolio dashboard - v1.0.6',
+        Text('Station portfolio dashboard - v1.0.7',
             style: Theme.of(context).textTheme.bodySmall),
       ])),
       Stack(clipBehavior: Clip.none, children: [
@@ -321,11 +322,14 @@ class _KpiGrid extends StatelessWidget {
             label: 'Units',
             value: data.units,
             tone: AppPalette.indigo),
-        _Kpi(
-            icon: Icons.handshake_rounded,
-            label: 'Contracts',
-            value: data.contracts,
-            tone: AppPalette.teal),
+        Consumer(builder: (context, ref, _) {
+          final rows = ref.watch(publicityProvider).valueOrNull;
+          return _Kpi(
+              icon: Icons.campaign_outlined,
+              label: 'Publicity running',
+              value: rows == null ? null : filterPublicityContracts(rows).length,
+              tone: AppPalette.teal);
+        }),
         _Kpi(
             icon: Icons.accessibility_new_rounded,
             label: 'Amenities',
@@ -352,7 +356,7 @@ class _Kpi extends StatelessWidget {
       required this.tone});
   final IconData icon;
   final String label;
-  final int value;
+  final int? value;
   final Color tone;
   @override
   Widget build(BuildContext context) => SizedBox(
@@ -366,11 +370,11 @@ class _Kpi extends StatelessWidget {
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                  Text('$value',
+                  Text(value?.toString() ?? '—',
                       style: const TextStyle(
                           fontSize: 19, fontWeight: FontWeight.w900)),
                   Text(label,
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.bodySmall)
                 ]))

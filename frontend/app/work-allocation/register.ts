@@ -76,10 +76,30 @@ function hasFeedback(work: Work) {
   return work.history.some((h) => !!h.feedback?.trim());
 }
 
+// Some Excel descriptions list several targets. Keep them display-only and
+// prefer a date explicitly set in the register.
+export function targetLabels(task: string, due?: string | null) {
+  if (due) return [displayDate(due)];
+  const labels = new Set<string>();
+  const pattern =
+    /\bTDC\b(?:\s+for\s+completion)?\s*[:\-]?\s*(?:(\d{1,2})[./-](\d{1,2})[./-](\d{4})|((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{2}(?:\d{2})?))\b/gi;
+  for (const [, day, month, year, partial] of task.matchAll(pattern)) {
+    if (partial) {
+      labels.add(partial);
+      continue;
+    }
+    const iso = [year, month.padStart(2, "0"), day.padStart(2, "0")].join("-");
+    if (!isNaN(Date.parse(iso)) && new Date(iso).toISOString().startsWith(iso)) {
+      labels.add(displayDate(iso));
+    }
+  }
+  return [...labels];
+}
+
 export const measures = {
   "With feedback": (work: Work) => hasFeedback(work),
   "Awaiting feedback": (work: Work) => !hasFeedback(work),
-  "With TDC": (work: Work) => !!work.due,
+  "With TDC": (work: Work) => targetLabels(work.task, work.due).length > 0,
   "In progress": (work: Work) => work.status === "In progress",
   Completed: (work: Work) => work.status === "Completed",
 };

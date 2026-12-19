@@ -14,6 +14,7 @@ import {
   feedbackByDate,
   feedbackHistory,
   feedbackPreview,
+  targetLabels,
   groupWorks,
   type Feedback,
   type Work,
@@ -111,16 +112,17 @@ export function Notes({
   due?: string | null;
   status?: string;
 }) {
+  const targets = targetLabels(work?.task ?? "", due);
   return (
     <>
-      {(due || (status && status !== "Assigned")) && (
+      {(targets.length > 0 || (status && status !== "Assigned")) && (
         <div className="mt-2 flex flex-wrap gap-2">
-          {due && (
-            <span className={styles.tdc}>
+          {targets.map((label) => (
+            <span className={styles.tdc} key={label}>
               <CalendarDays size={13} /> TDC ·{" "}
-              <time dateTime={due}>{displayDate(due)}</time>
+              {due ? <time dateTime={due}>{label}</time> : label}
             </span>
-          )}
+          ))}
           {status && status !== "Assigned" && (
             <span className={styles.progress}>{status}</span>
           )}

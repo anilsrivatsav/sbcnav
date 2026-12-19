@@ -5,6 +5,7 @@ import '../../data/local/app_database.dart';
 import '../../data/sync/sync_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../shared/widgets.dart';
+import '../allocations/allocation_screen.dart';
 import '../reports/report_pdf_export.dart';
 
 class WorksScreen extends ConsumerStatefulWidget {
@@ -200,8 +201,13 @@ class _WorksScreenState extends ConsumerState<WorksScreen> {
                   AppSpacing.page, AppSpacing.x2),
               child: Column(
                 children: [
-                  const PageHeading(
+                  PageHeading(
                     title: 'Works',
+                    action: IconButton(
+                      tooltip: 'Work Allocation',
+                      icon: const Icon(Icons.assignment_ind_outlined),
+                      onPressed: () => openAllocations(context),
+                    ),
                     subtitle:
                         'Sanctioned works grouped from the source register.',
                   ),
