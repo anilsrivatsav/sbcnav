@@ -59,3 +59,34 @@ class AllocationTests(unittest.TestCase):
         self.assertEqual(self.api.post(self.path, json=rows).status_code, 201)
         self.assertEqual(self.api.post(self.path, json=rows).status_code, 409)
         self.assertEqual(len(self.api.get(self.path).json()), 2)
+
+    def test_section_survives_feedback_from_older_clients(self):
+        item = dict(self.task, category="Freight", section="A")
+        self.assertEqual(self.api.post(self.path, json=[item]).status_code, 201)
+        self.assertEqual(self.api.put(self.path + "/1/1", json=self.task).status_code, 200)
+        row = self.api.get(self.path).json()[0]
+        self.assertEqual(row["section"], "A")
+        self.assertEqual(row["history"][-1]["section"], "A")
+        self.assertEqual(self.api.put(self.path + "/1/2", json=dict(item, section="")).status_code, 200)
+        self.assertEqual(self.api.get(self.path).json()[0]["section"], "")
+
+    def test_trash_preserves_workbook_origin_and_feedback(self):
+        item = dict(self.task, assigned="2026-11-20", source_row=8,
+                    section="A", feedback="Reviewed", due="2026-12-22")
+        self.assertEqual(self.api.post(self.path, json=[item]).status_code, 201)
+        original = self.api.get(self.path).json()[0]
+        url = self.path + "/1/"
+        self.assertEqual(self.api.post(url + "1/restore").status_code, 409)
+        self.assertEqual(self.api.delete(url + "1").status_code, 200)
+        self.assertEqual(self.api.get(self.path).json(), [])
+        deleted = self.api.get(self.path + "?deleted=true").json()
+        self.assertEqual(len(deleted), 1)
+        self.assertTrue(deleted[0]["deleted_at"])
+        self.assertEqual(self.api.delete(url + "1").status_code, 409)
+        self.assertEqual(self.api.delete(url + "2").status_code, 409)
+        self.assertEqual(self.api.put(url + "2", json=item).status_code, 409)
+        self.assertEqual(self.api.post(self.path, json=[item]).status_code, 409)
+        self.assertEqual(self.api.post(url + "1/restore").status_code, 409)
+        self.assertEqual(self.api.post(url + "2/restore").status_code, 200)
+        self.assertEqual(self.api.get(self.path).json(), [dict(original, version=3)])
+        self.assertEqual(self.api.get(self.path + "?deleted=true").json(), [])

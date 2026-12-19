@@ -1,168 +1,65 @@
 "use client";
 
 import Link from "next/link";
-import { Fragment, useEffect, useState } from "react";
-import Papa from "papaparse";
+import { useEffect, useState } from "react";
 import {
   ArrowLeft,
-  ClipboardList,
-  MessageSquarePlus,
+  ChartNoAxesColumn,
+  List,
   Plus,
   RefreshCw,
+  Trash2,
   Upload,
-  UserRound,
   X,
 } from "lucide-react";
 import { API_URL } from "../../lib/api";
-
-import { parseWorkbook, officers, categories } from "./workbook";
+import { Summary } from "./Summary";
+import { WorkTable, type WorkAction } from "./WorkTable";
+import { WorkEditor, Details } from "./WorkEditor";
+import { FiltersBar } from "./FiltersBar";
+import { ImportForm, type ImportMode } from "./ImportForm";
+import { button, primary } from "./controls";
+import {
+  allWorks,
+  filterWorks,
+  type Entry,
+  type Work,
+  type Filters,
+} from "./register";
 import styles from "./register.module.css";
 
-const statuses = ["Assigned", "In progress", "Completed"];
-const fields = ["task", "owner", "due", "status", "feedback"] as const;
-const labels = [
-  "Task",
-  "Officer",
-  "Due date (YYYY-MM-DD)",
-  "Status",
-  "Feedback",
-];
-type Entry = Record<(typeof fields)[number], string> & {
-  author: string;
-  category: string;
-  assigned: string;
-  serial: string;
-  source_row: number | null;
-};
-type Task = Omit<Entry, "feedback" | "author"> & {
-  id: number;
-  version: number;
-  history: (Entry & { at: string })[];
-};
-const button =
-  "focus-ring soft-control inline-flex items-center justify-center gap-2 rounded-full px-4 py-2.5 text-sm font-semibold hover:border-accent/40 disabled:opacity-50";
-const primary =
-  "focus-ring glass-primary inline-flex items-center justify-center gap-2 rounded-full px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50";
-const input =
-  "focus-ring block w-full rounded-xl border border-line bg-surface/80 p-3 text-sm font-normal";
-const card = "soft-surface rounded-2xl border p-5";
-const empty: Entry = {
-  category: "",
-  assigned: "",
-  serial: "",
-  source_row: null,
-  task: "",
-  owner: "",
-  due: "",
-  status: "Assigned",
-  feedback: "",
-  author: "",
-};
+type Mode = WorkAction | ImportMode | "New work" | "";
+type View = "Summary" | "All works" | "Trash";
 
 async function request(path = "", method = "GET", body?: unknown) {
   const result = await fetch(API_URL + "/api/work-allocation" + path, {
     method,
-    headers: {
-      "Content-Type": "application/json",
-    },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
     cache: "no-store",
   });
   const data = await result.json();
   if (!result.ok)
-    throw Error(data.message || data.detail || "Unable to load register.");
+    throw Error(
+      data.message ||
+        (typeof data.detail === "string"
+          ? data.detail
+          : "Check the values and try again."),
+    );
   return data;
 }
 
-function registerDate(date: string) {
-  return date.split("-").reverse().join("-");
-}
-
-function AllocationTable({
-  tasks,
-  onEdit,
-}: {
-  tasks: Task[];
-  onEdit: (task: Task) => void;
-}) {
-  return (
-    <table className={styles.register} aria-label="Work allocations">
-      <thead>
-        <tr>
-          <th scope="col" className={styles.serial}>Sl. No.</th>
-          <th scope="col">Work description</th>
-          <th scope="col" className={styles.progress}>Feedback</th>
-        </tr>
-      </thead>
-      <tbody>
-        {tasks.map((t, index) => {
-          const previous = tasks[index - 1];
-          const newOfficer =
-            !previous || t.assigned !== previous.assigned || t.owner !== previous.owner;
-          const feedback = [...t.history].reverse().find((h) => h.feedback)?.feedback;
-          return (
-            <Fragment key={t.id}>
-              {newOfficer && (
-                <tr className={styles.officer}>
-                  <th colSpan={3}>
-                    <div className="flex items-center gap-y-1">
-                      <UserRound size={17} className={styles.officerIcon} />
-                      <span className="flex-1">{t.owner}</span>
-                    </div>
-                  </th>
-                </tr>
-              )}
-              {t.category && (newOfficer || t.category !== previous.category) && (
-                <tr className={styles.category}>
-                  <td />
-                  <th colSpan={2}>{t.category}</th>
-                </tr>
-              )}
-              <tr className={styles.assignment} onClick={() => onEdit(t)}>
-                <td className={styles.serial}>{t.serial}</td>
-                <td>
-                  <span className="whitespace-pre-line">{t.task}</span>
-                  {feedback && (
-                    <p className="mt-2 truncate text-sm text-muted">Feedback · {feedback}</p>
-                  )}
-                </td>
-                <td className={styles.progress}>
-                  <button
-                    type="button"
-                    className="focus-ring flex w-full items-center justify-between gap-2 rounded-md text-accentStrong"
-                    aria-label={`Update allocation or add feedback for ${t.source_row ? "Excel row " + t.source_row : t.task}`}
-                    title="Update allocation or add feedback"
-                  >
-                    <span className="text-sm font-semibold">
-                      {t.status === "Assigned" ? "Add feedback" : t.status}
-                    </span>
-                    <MessageSquarePlus size={17} />
-                  </button>
-                  {t.due && (
-                    <p className="mt-1.5 text-xs text-muted">TDC · {registerDate(t.due)}</p>
-                  )}
-                </td>
-              </tr>
-            </Fragment>
-          );
-        })}
-      </tbody>
-    </table>
-  );
+function versionPath(work: Work) {
+  return "/" + work.id + "/" + work.version;
 }
 
 export default function Register() {
-  const [book, setBook] = useState<Entry[]>([]);
-  const [officer, setOfficer] = useState("");
-  const [section, setSection] = useState("");
-  const [tasks, setTasks] = useState<Task[] | null>(null);
-  const [filter, setFilter] = useState("All tasks");
-  const [query, setQuery] = useState("");
-  const [mode, setMode] = useState("");
-  const [selected, select] = useState<Task>();
-  const [entry, edit] = useState(empty);
-  const [rows, setRows] = useState<string[][]>([]);
-  const [mapping, map] = useState<number[]>([]);
+  const [tasks, setTasks] = useState<Work[] | null>(null);
+  const [trash, setTrash] = useState<Work[]>([]);
+  const [view, setView] = useState<View>("Summary");
+  const [filters, setFilters] = useState<Filters>(allWorks);
+  const [mode, setMode] = useState<Mode>("");
+  const [selected, select] = useState<Work>();
   const [error, fail] = useState("");
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -174,8 +71,7 @@ export default function Register() {
         if (active) setTasks(data);
       })
       .catch((e) => {
-        if (active)
-          fail(e instanceof Error ? e.message : "Unable to load register.");
+        if (active) fail(e.message || "Unable to load register.");
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -186,573 +82,302 @@ export default function Register() {
   }, []);
 
   async function run(action: () => Promise<void>) {
-    fail("");
+    if (busy) return false;
     setBusy(true);
+    fail("");
     try {
       await action();
+      return true;
     } catch (e) {
-      fail(e instanceof Error ? e.message : "Connection failed. Try again.");
+      fail(e instanceof Error ? e.message : "Unable to load register.");
+      return false;
     } finally {
       setBusy(false);
     }
   }
-  function open(next: string, task?: Task) {
-    fail("");
-    setMode(next);
-    setBook([]);
-    select(task);
-    setRows([]);
-    edit(
-      task
-        ? {
-            ...empty,
-            task: task.task,
-            category: task.category || "",
-            assigned: task.assigned || "",
-            serial: task.serial || "",
-            source_row: task.source_row || null,
-            owner: task.owner,
-            due: task.due || "",
-            status: task.status,
-          }
-        : empty,
-    );
+  async function reload(withTrash = view === "Trash") {
+    setTasks(await request());
+    if (withTrash) setTrash(await request("?deleted=true"));
   }
-  function save(items: Entry[]) {
-    run(async () => {
+  function show(values: Partial<Filters>) {
+    setFilters({ ...allWorks, ...values });
+    setView("All works");
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }
+  function open(next: Mode, work?: Work) {
+    fail("");
+    select(work);
+    setMode(next);
+  }
+  async function afterChange() {
+    open("");
+    try {
+      await reload();
+    } catch {
+      fail("Saved. Refresh to load the latest register.");
+    }
+  }
+  function save(items: Entry[], work?: Work) {
+    return run(async () => {
       const payload = items.map((item) => ({
         ...item,
         due: item.due || null,
         assigned: item.assigned || null,
       }));
-      if (selected)
-        await request(
-          "/" + selected.id + "/" + selected.version,
-          "PUT",
-          payload[0],
-        );
-      else await request("", "POST", payload);
-      open("");
-      setQuery("");
-      setFilter("All tasks");
-      setSection("");
-      setOfficer("");
-      try {
-        setTasks(await request());
-      } catch {
-        fail("Saved. Refresh to load the latest register.");
+      if (work) await request(versionPath(work), "PUT", payload[0]);
+      else {
+        await request("", "POST", payload);
+        show({});
       }
+      await afterChange();
     });
   }
-  async function read(file: File) {
-    setRows([]);
-    if (file.size > 5000000) throw Error("Choose a CSV under 5 MB.");
-    const parsed = Papa.parse<string[]>(await file.text(), {
-      skipEmptyLines: "greedy",
+  function changeVisibility(work: Work) {
+    run(async () => {
+      const restore = !!work.deleted_at;
+      await request(
+        versionPath(work) + (restore ? "/restore" : ""),
+        restore ? "POST" : "DELETE",
+      );
+      await afterChange();
     });
-    const [head, ...rest] = parsed.data;
-    if (
-      parsed.errors.length ||
-      !rest.length ||
-      rest.length > 1000 ||
-      rest.some((r) => r.length !== head.length)
-    )
-      throw Error("Use a CSV with a header and 1–1,000 rows of equal width.");
-    const patterns = [
-      /^(task|work|work allocation|description|subject)$/i,
-      /^(owner|assigned to|assignee|staff|name)$/i,
-      /^(due|due date|deadline|target date)$/i,
-      /^status$/i,
-      /^(feedback|remarks|comments)$/i,
-    ];
-    map(patterns.map((p) => head.findIndex((h) => p.test(h.trim()))));
-    setRows(parsed.data);
   }
-  const batch = rows.slice(1).map((row) => {
-    const item = { ...empty };
-    fields.forEach((field, i) => (item[field] = row[mapping[i]]?.trim() || ""));
-    item.status =
-      statuses.find((s) => s.toLowerCase() === item.status.toLowerCase()) ||
-      item.status ||
-      "Assigned";
-    return item;
-  });
-  const invalid = batch.findIndex(
-    (r) =>
-      !r.task ||
-      !r.owner ||
-      r.task.length > 2000 ||
-      r.owner.length > 150 ||
-      r.feedback.length > 4000 ||
-      !statuses.includes(r.status) ||
-      (r.due &&
-        (!/^\d{4}-\d\d-\d\d$/.test(r.due) ||
-          isNaN(Date.parse(r.due)) ||
-          new Date(r.due).toISOString().slice(0, 10) !== r.due)),
-  );
-  const duplicate = mapping.some((n, i) => n >= 0 && mapping.indexOf(n) !== i);
-  const scoped = tasks?.filter(
-    (t) =>
-      (!officer || officer === t.owner) && (!section || section === t.category),
-  );
-  const shown = scoped?.filter(
-    (t) =>
-      (filter === "All tasks" || filter === t.status) &&
-      [
-        t.task,
-        t.category,
-        t.assigned,
-        t.serial,
-        t.owner,
-        ...t.history.map((h) => h.feedback),
-      ]
-        .join(" ")
-        .toLowerCase()
-        .includes(query.toLowerCase()),
-  );
-  shown?.sort(
-    (a, b) =>
-      (b.assigned || "").localeCompare(a.assigned || "") ||
-      (a.source_row ?? Infinity) - (b.source_row ?? Infinity),
-  );
+
+  const source = view === "Trash" ? trash : tasks || [];
+  const shown = view === "Summary" ? [] : filterWorks(source, filters);
   const alert = error && (
-    <p
+    <div
       role="alert"
-      className="my-3 rounded-lg bg-rose-50 p-3 text-sm text-rose-800"
+      className="my-3 rounded-xl bg-accentSoft p-3 text-sm font-semibold"
     >
       {error}
-    </p>
+    </div>
   );
+  const imports = ["Import Excel", "Import CSV"] as const;
+  const tabs = ["Summary", "All works", "Trash"] as const;
   return (
-    <main className="min-h-screen text-ink">
+    <>
       <header className="allocation-header">
-        <div className="mx-auto flex max-w-6xl items-center justify-between p-5">
+        <div className="mx-auto flex max-w-[1400px] flex-wrap items-center gap-3 px-4 py-3 sm:px-8">
           <Link
+            className="focus-ring mr-auto flex items-center gap-2 font-bold text-accentStrong"
             href="/"
-            className="flex items-center gap-3 font-bold tracking-widest"
           >
-            <ArrowLeft size={17} /> SBC NAV
+            <ArrowLeft size={17} />
+            SBC NAV
           </Link>
+          <div className="flex items-center gap-4 text-sm font-semibold">
+            {imports.map((label) => (
+              <button
+                key={label}
+                className="focus-ring flex items-center gap-1.5 hover:text-accentStrong"
+                disabled={busy || !tasks}
+                onClick={() => open(label)}
+              >
+                <Upload size={14} />
+                {label}
+              </button>
+            ))}
+            <button
+              className="focus-ring rounded-full p-2 hover:bg-accentSoft"
+              title="Refresh"
+              aria-label="Refresh"
+              disabled={busy || loading}
+              onClick={() => run(() => reload())}
+            >
+              <RefreshCw
+                size={16}
+                className={busy || loading ? "animate-spin" : ""}
+              />
+            </button>
+          </div>
         </div>
       </header>
-      <div className="mx-auto max-w-6xl px-3 py-6 sm:px-5 sm:py-10">
-        <div className="creative-hero soft-surface mb-7 flex flex-wrap items-center justify-between gap-5 border p-6 sm:p-8">
+      <main className="mx-auto max-w-[1400px] px-4 pb-12 pt-7 sm:px-8">
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
           <div>
-            <p className="mb-2 text-xs font-bold uppercase tracking-widest text-accentStrong">
+            <p className="mb-1 text-xs font-semibold uppercase tracking-widest text-accentStrong">
               SBC Division / Team register
             </p>
-            <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">
+            <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">
               Work Allocation &amp; Feedback
             </h1>
-            <p className="mt-3 max-w-lg text-sm leading-relaxed text-muted">A shared space for your team’s priorities, deadlines and progress.</p>
           </div>
-          {tasks && (
-            <div className="flex flex-wrap gap-2">
-              <button
-                className={button}
-                disabled={busy}
-                aria-label="Refresh"
-                onClick={() => run(async () => setTasks(await request()))}
-              >
-                <RefreshCw size={16} />
-              </button>
-              <button className={button} onClick={() => open("Import Excel")}>
-                <Upload size={16} />
-                Import Excel
-              </button>
-              <button className={button} onClick={() => open("Import CSV")}>
-                <Upload size={16} />
-                Import CSV
-              </button>
-              <button
-                className={primary}
-                onClick={() => open("New allocation")}
-              >
-                <Plus size={17} />
-                New allocation
-              </button>
-            </div>
-          )}
+          <button
+            className={primary}
+            disabled={!tasks || busy}
+            onClick={() => open("New work")}
+          >
+            <Plus size={17} /> New work
+          </button>
         </div>
         {!mode && alert}
         {!tasks ? (
-          <div className={card + " mx-auto mt-12 max-w-md space-y-5"}>
-            <p role="status">
-              {loading ? "Loading work allocations…" : "Unable to load work allocations."}
-            </p>
-            {!loading && (
-              <button
-                className={primary}
-                disabled={busy}
-                onClick={() => run(async () => setTasks(await request()))}
-              >
-                Try again
-              </button>
+          <div className="soft-surface border p-8 text-center">
+            {loading ? (
+              "Loading work allocations…"
+            ) : (
+              <>
+                <p>Unable to load work allocations.</p>
+                <button
+                  className={button + " mt-4"}
+                  disabled={busy}
+                  onClick={() => run(() => reload())}
+                >
+                  Try again
+                </button>
+              </>
             )}
           </div>
         ) : (
           <>
-            <div className="mb-6 grid grid-cols-3 gap-3">
-              {["All tasks", ...statuses.slice(1)].map((s) => (
-                <button
-                  key={s}
-                  aria-pressed={filter === s}
-                  className={
-                    card +
-                    " text-left " +
-                    (filter === s ? "ring-2 ring-accent bg-accentSoft/60" : "")
-                  }
-                  onClick={() => setFilter(s)}
-                >
-                  <span className="text-sm text-muted">{s}</span>
-                  <strong className="mt-1 block text-3xl">
-                    {
-                      scoped.filter((t) => s === "All tasks" || t.status === s)
-                        .length
-                    }
-                  </strong>
-                </button>
-              ))}
-            </div>
-            <div className="soft-surface rounded-2xl border p-2 sm:p-5">
-              <div className="mb-3 grid gap-3 p-1 sm:p-0 md:grid-cols-3">
-                <select
-                  aria-label="Officer"
-                  className={input}
-                  value={officer}
-                  onChange={(e) => setOfficer(e.target.value)}
-                >
-                  <option value="">All officers</option>
-                  {Array.from(new Set(tasks.map((t) => t.owner))).map((o) => (
-                    <option key={o}>{o}</option>
-                  ))}
-                </select>
-                <select
-                  aria-label="Category"
-                  className={input}
-                  value={section}
-                  onChange={(e) => setSection(e.target.value)}
-                >
-                  <option value="">All categories</option>
-                  {Array.from(
-                    new Set(tasks.map((t) => t.category).filter(Boolean)),
-                  )
-                    .sort()
-                    .map((o) => (
-                      <option key={o}>{o}</option>
-                    ))}
-                </select>
-                <input
-                  type="search"
-                  className={input}
-                  aria-label="Search"
-                  placeholder="Search tasks, staff or feedback"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
+            <nav
+              className={"soft-surface mb-5 border " + styles.tabs}
+              aria-label="Register views"
+            >
+              {tabs.map((tab, i) => {
+                const Icon = [ChartNoAxesColumn, List, Trash2][i];
+                return (
+                  <button
+                    className="focus-ring"
+                    key={tab}
+                    aria-pressed={view === tab}
+                    disabled={busy}
+                    onClick={() => {
+                      if (tab === "Trash")
+                        run(async () => {
+                          setTrash(await request("?deleted=true"));
+                          setFilters(allWorks);
+                          setView(tab);
+                        });
+                      else if (tab === "Summary") setView(tab);
+                      else show({});
+                    }}
+                  >
+                    <Icon size={16} />
+                    {tab}
+                    {tab === "All works" && <strong>{tasks.length}</strong>}
+                  </button>
+                );
+              })}
+            </nav>
+            {view === "Summary" ? (
+              <Summary works={tasks} show={show} />
+            ) : (
+              <section className="soft-surface border">
+                <FiltersBar
+                  works={source}
+                  filters={filters}
+                  setFilters={setFilters}
+                  count={shown.length}
                 />
-              </div>
-              {!shown.length && (
-                <div className="py-12 text-center text-muted">
-                  <ClipboardList className="mx-auto mb-4" />
-                  {tasks.length
-                    ? "No matching tasks"
-                    : "Create an allocation or import Excel or CSV to get started."}
-                </div>
-              )}
-              {shown.length > 0 && (
-                <AllocationTable
-                  tasks={shown}
-                  onEdit={(t) => open("Update allocation", t)}
-                />
-              )}
-            </div>
+                {shown.length ? (
+                  <WorkTable
+                    works={shown}
+                    open={open}
+                    busy={busy}
+                    saveFeedback={(work, entry) => save([entry], work)}
+                  />
+                ) : (
+                  <p className="p-10 text-center text-sm text-muted">
+                    {view === "Trash" && !trash.length
+                      ? "Trash is empty."
+                      : "No works match these filters."}
+                  </p>
+                )}
+              </section>
+            )}
           </>
         )}
-        {mode && (
-          <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/40">
-            <form
-              role="dialog"
-              aria-label={mode}
-              className="w-full max-w-lg space-y-4 overflow-y-auto bg-surface p-6"
-              onSubmit={(e) => {
-                e.preventDefault();
-                save(
-                  mode === "Import Excel"
-                    ? book
-                    : mode === "Import CSV"
-                      ? batch
-                      : [entry],
-                );
-              }}
+      </main>
+      {mode && (
+        <dialog
+          ref={(node) => {
+            if (node && !node.open) node.showModal();
+          }}
+          aria-labelledby="work-dialog"
+          onCancel={(e) => {
+            e.preventDefault();
+            if (!busy) open("");
+          }}
+          className={styles.dialog}
+        >
+          <div className="mb-4 flex items-center justify-between gap-3">
+            <h2 id="work-dialog" className="text-xl font-bold">
+              {mode}
+            </h2>
+            <button
+              className="focus-ring rounded-full p-2 hover:bg-accentSoft"
+              disabled={busy}
+              aria-label="Close"
+              onClick={() => open("")}
             >
-              <div className="flex justify-between">
-                <h2 className="text-xl font-bold">{mode}</h2>
-                <button
-                  type="button"
-                  disabled={busy}
-                  aria-label="Close"
-                  onClick={() => open("")}
-                >
-                  <X />
-                </button>
-              </div>
-              {mode === "Import Excel" ? (
-                <>
-                  <p>
-                    Choose the Bengaluru Commercial .xlsx workbook. The first
-                    sheet is read in your browser. Check the officer and
-                    category for each row before saving.
-                  </p>
-                  <input
-                    type="file"
-                    accept=".xlsx"
-                    className={input}
-                    disabled={busy}
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      setBook([]);
-                      if (f)
-                        run(async () =>
-                          setBook(
-                            (await parseWorkbook(f)).map((r) => ({
-                              ...empty,
-                              ...r,
-                            })),
-                          ),
-                        );
-                    }}
-                  />
-                  {book.length > 0 && (
-                    <>
-                      <strong>
-                        {book[0].assigned} · {book.length} tasks ·{" "}
-                        {new Set(book.map((r) => r.category)).size} categories
-                      </strong>
-                      <p>
-                        Deadlines and feedback start blank.
-                        Importing a previously saved date and row is blocked.
-                      </p>
-                      {officers.map((o) => (
-                        <details key={o}>
-                          <summary className="cursor-pointer rounded-lg bg-indigo-50 p-3 font-bold">
-                            {o} · {book.filter((r) => r.owner === o).length}
-                          </summary>
-                          {book
-                            .filter((r) => r.owner === o)
-                            .map((r) => (
-                              <p
-                                key={r.source_row}
-                                className="my-3 break-words text-sm"
-                              >
-                                <b>
-                                  Row {r.source_row} · {r.category}
-                                </b>
-                                <br />
-                                {r.task}
-                              </p>
-                            ))}
-                        </details>
-                      ))}
-                    </>
-                  )}
-                </>
-              ) : mode === "Import CSV" ? (
-                <>
-                  <p className="text-sm">
-                    Choose a CSV exported from the sheet. Match each column
-                    below. Only mapped fields are added. Reimporting creates
-                    duplicates.
-                  </p>
-                  <input
-                    type="file"
-                    accept=".csv"
-                    className={input}
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) run(() => read(file));
-                    }}
-                  />
-                  {!!rows.length && (
-                    <>
-                      {fields.map((f, i) => (
-                        <label className="block" key={f}>
-                          {labels[i]}
-                          {i < 2 ? " *" : ""}
-                          <select
-                            className={input}
-                            value={mapping[i]}
-                            onChange={(e) =>
-                              map(
-                                mapping.map((v, j) =>
-                                  j === i ? Number(e.target.value) : v,
-                                ),
-                              )
-                            }
-                          >
-                            <option value={-1}>Skip</option>
-                            {rows[0].map((h, j) => (
-                              <option key={j} value={j}>
-                                {j + 1}. {h}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                      ))}
-                      <p className="text-sm">
-                        Leave status blank or select In progress or Completed.
-                      </p>
-                      {duplicate ? (
-                        <p>Choose a different column for each field.</p>
-                      ) : invalid >= 0 ? (
-                        <p className="text-rose-700">
-                          Check the mapping and values in record {invalid + 1}.
-                        </p>
-                      ) : (
-                        <>
-                          <strong>Preview · {batch.length} tasks</strong>
-                          {batch.slice(0, 3).map((r, i) => (
-                            <p
-                              key={i}
-                              className="break-words rounded bg-slate-50 p-2 text-sm"
-                            >
-                              {fields
-                                .map((f) => r[f])
-                                .filter(Boolean)
-                                .map((label) => <span key={label} className="allocation-chip">{label}</span>)}
-                            </p>
-                          ))}
-                        </>
-                      )}
-                    </>
-                  )}
-                </>
-              ) : (
-                <>
-                  {entry.source_row && (
-                    <p className="text-sm text-muted">
-                      Excel row {entry.source_row}
-                      {entry.serial && " · Sl. No. " + entry.serial}
-                    </p>
-                  )}
-                  <label className="block">
-                    Register date
-                    <input
-                      type="date"
-                      className={input}
-                      disabled={!!entry.source_row}
-                      value={entry.assigned}
-                      onChange={(e) =>
-                        edit({ ...entry, assigned: e.target.value })
-                      }
-                    />
-                  </label>
-                  <label className="block">
-                    Work category
-                    <input
-                      className={input}
-                      maxLength={150}
-                      list="categories"
-                      value={entry.category}
-                      onChange={(e) =>
-                        edit({ ...entry, category: e.target.value })
-                      }
-                    />
-                  </label>
-                  <datalist id="categories">
-                    {categories.map((c) => (
-                      <option key={c}>{c}</option>
-                    ))}
-                  </datalist>
-                  <datalist id="officers">
-                    {officers.map((o) => (
-                      <option key={o}>{o}</option>
-                    ))}
-                  </datalist>
-                  {fields.map((f, i) => (
-                    <label key={f} className="block">
-                      {labels[i]}
-                      {f === "status" ? (
-                        <select
-                          className={input}
-                          value={entry.status}
-                          onChange={(e) =>
-                            edit({ ...entry, status: e.target.value })
-                          }
-                        >
-                          {statuses.map((s) => (
-                            <option key={s} value={s}>{s === "Assigned" ? "No update" : s}</option>
-                          ))}
-                        </select>
-                      ) : f === "feedback" || f === "task" ? (
-                        <textarea
-                          className={input}
-                          required={f === "task"}
-                          maxLength={f === "task" ? 2000 : 4000}
-                          value={entry[f]}
-                          onChange={(e) =>
-                            edit({ ...entry, [f]: e.target.value })
-                          }
-                        />
-                      ) : (
-                        <input
-                          className={input}
-                          list={f === "owner" ? "officers" : undefined}
-                          type={f === "due" ? "date" : "text"}
-                          required={f === "owner"}
-                          maxLength={150}
-                          value={entry[f]}
-                          onChange={(e) =>
-                            edit({ ...entry, [f]: e.target.value })
-                          }
-                        />
-                      )}
-                    </label>
-                  ))}
-                </>
-              )}
-              {alert}
-              <button
-                className={primary}
-                disabled={
-                  busy ||
-                  (mode === "Import Excel"
-                    ? !book.length
-                    : mode === "Import CSV"
-                      ? !batch.length || invalid >= 0 || duplicate
-                      : !entry.task.trim() || !entry.owner.trim())
-                }
-              >
-                {mode === "Import Excel"
-                  ? "Import " + book.length + " tasks"
-                  : mode === "Import CSV"
-                    ? "Import " + batch.length + " tasks"
-                    : "Save allocation"}
-              </button>
-              {selected && (
-                <>
-                  <h3 className="font-bold">Update history</h3>
-                  {[...selected.history].reverse().map((h, i) => (
-                    <article
-                      key={i}
-                      className="break-words border-t pt-3 text-sm"
-                    >
-                      {h.author && (
-                        <><strong>{h.author}</strong> · </>
-                      )}
-                      {new Date(h.at).toLocaleString()}
-                      <p className="text-muted">
-                        {h.task} · {h.owner} · {h.status !== "Assigned" && h.status + " · "}
-                        {h.due || "No deadline"}
-                      </p>
-                      <p className="whitespace-pre-wrap">{h.feedback}</p>
-                    </article>
-                  ))}
-                </>
-              )}
-            </form>
+              <X size={18} />
+            </button>
           </div>
-        )}
-      </div>
-    </main>
+          {alert}
+          {mode === "Import Excel" || mode === "Import CSV" ? (
+            <ImportForm
+              mode={mode}
+              run={run}
+              save={(items) => save(items)}
+              busy={busy}
+            />
+          ) : mode === "New work" || mode === "Edit work" ? (
+            <WorkEditor
+              work={selected}
+              works={tasks || []}
+              filters={view === "Trash" ? allWorks : filters}
+              busy={busy}
+              save={(items) => save(items, selected)}
+            />
+          ) : (
+            selected && (
+              <>
+                <Details work={selected} />
+                {mode === "Work details" ? (
+                  <button
+                    className={primary + " mt-5"}
+                    disabled={busy}
+                    onClick={() =>
+                      open(
+                        selected.deleted_at ? "Restore work" : "Edit work",
+                        selected,
+                      )
+                    }
+                  >
+                    {selected.deleted_at ? "Restore work" : "Edit work"}
+                  </button>
+                ) : (
+                  <>
+                    <p className="my-4 text-sm">
+                      {selected.deleted_at
+                        ? "Restore this work and its feedback to the register?"
+                        : "Move this work to Trash? You can restore it with all its feedback."}
+                    </p>
+                    <div className="flex justify-end gap-2">
+                      <button
+                        className={button}
+                        disabled={busy}
+                        onClick={() => open("")}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        className={primary}
+                        disabled={busy}
+                        onClick={() => changeVisibility(selected)}
+                      >
+                        {selected.deleted_at ? "Restore" : "Move to Trash"}
+                      </button>
+                    </div>
+                  </>
+                )}
+              </>
+            )
+          )}
+        </dialog>
+      )}
+    </>
   );
 }

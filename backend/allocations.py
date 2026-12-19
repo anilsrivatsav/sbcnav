@@ -21,6 +21,7 @@ records = WorkAllocation.__table__
 class Assignment(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
     category: str = Field(default="", max_length=150)
+    section: str = Field(default="", max_length=150)
     assigned: date | None = None
     serial: str = Field(default="", max_length=20)
     source_row: int | None = Field(default=None, ge=2, le=1048576)
@@ -40,10 +41,11 @@ def serialize(item, history):
 
 
 @router.get("")
-def register():
+def register(deleted: bool = False):
     with SessionLocal() as db:
         return [dict(id=row.id, version=row.version, **row.record)
-                for row in db.execute(sa.select(records).order_by(records.c.id.desc()))]
+                for row in db.execute(sa.select(records).order_by(records.c.id.desc()))
+                if bool(row.record.get("deleted_at")) == deleted]
 
 
 @router.post("", status_code=201)
@@ -62,16 +64,43 @@ def create(items: Annotated[list[Assignment], Body(min_length=1, max_length=1000
     return {"created": len(items)}
 
 
-@router.put("/{record_id}/{version}")
-def revise(record_id: int, version: int, item: Assignment):
+def change_record(record_id, version, *, item=None, restore=False):
     match = sa.and_(records.c.id == record_id, records.c.version == version)
+    conflict = HTTPException(409, "This work changed. Refresh the register and reopen it.")
     with SessionLocal.begin() as db:
         old = db.scalar(sa.select(records.c.record).where(match))
-        if old and (old.get("source_row") != item.source_row or
-                    (item.source_row and old["assigned"] != str(item.assigned))):
-            raise HTTPException(422, "Workbook origin cannot be changed.")
-        if old is None or db.execute(records.update().where(match).values(
-            record=serialize(item, old["history"]), version=version + 1
+        if old is None or bool(old.get("deleted_at")) != restore:
+            raise conflict
+        if restore:
+            updated = {key: value for key, value in old.items() if key != "deleted_at"}
+        elif item is None:
+            # Keep workbook identity and feedback intact while in Trash.
+            updated = dict(old, deleted_at=datetime.now(timezone.utc).isoformat())
+        else:
+            if old.get("source_row") != item.source_row or (
+                item.source_row and old["assigned"] != str(item.assigned)
+            ):
+                raise HTTPException(422, "Workbook origin cannot be changed.")
+            if "section" not in item.model_fields_set:
+                item.section = old.get("section", "")
+            updated = serialize(item, old["history"])
+        if db.execute(records.update().where(match).values(
+            record=updated, version=version + 1
         )).rowcount != 1:
-            raise HTTPException(409, "This task changed. Refresh and reopen it before saving.")
+            raise conflict
     return {"version": version + 1}
+
+
+@router.put("/{record_id}/{version}")
+def revise(record_id: int, version: int, item: Assignment):
+    return change_record(record_id, version, item=item)
+
+
+@router.delete("/{record_id}/{version}")
+def remove(record_id: int, version: int):
+    return change_record(record_id, version)
+
+
+@router.post("/{record_id}/{version}/restore")
+def restore(record_id: int, version: int):
+    return change_record(record_id, version, restore=True)
