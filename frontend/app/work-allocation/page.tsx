@@ -5,7 +5,6 @@ import { Fragment, useEffect, useState } from "react";
 import Papa from "papaparse";
 import {
   ArrowLeft,
-  CalendarDays,
   ClipboardList,
   MessageSquarePlus,
   Plus,
@@ -23,7 +22,7 @@ const statuses = ["Assigned", "In progress", "Completed"];
 const fields = ["task", "owner", "due", "status", "feedback"] as const;
 const labels = [
   "Task",
-  "Assigned to",
+  "Officer",
   "Due date (YYYY-MM-DD)",
   "Status",
   "Feedback",
@@ -92,7 +91,7 @@ function AllocationTable({
         <tr>
           <th scope="col" className={styles.serial}>Sl. No.</th>
           <th scope="col">Work description</th>
-          <th scope="col" className={styles.progress}>Status &amp; feedback</th>
+          <th scope="col" className={styles.progress}>Feedback</th>
         </tr>
       </thead>
       <tbody>
@@ -109,12 +108,6 @@ function AllocationTable({
                     <div className="flex items-center gap-y-1">
                       <UserRound size={17} className={styles.officerIcon} />
                       <span className="flex-1">{t.owner}</span>
-                      {t.assigned && (
-                        <time dateTime={t.assigned} className="flex items-center gap-1.5 text-xs font-medium">
-                          <CalendarDays size={14} />
-                          {registerDate(t.assigned)}
-                        </time>
-                      )}
                     </div>
                   </th>
                 </tr>
@@ -137,25 +130,16 @@ function AllocationTable({
                   <button
                     type="button"
                     className="focus-ring flex w-full items-center justify-between gap-2 rounded-md text-accentStrong"
-                    aria-label={`${t.status}. Update allocation or add feedback for ${t.source_row ? "Excel row " + t.source_row : t.task}`}
+                    aria-label={`Update allocation or add feedback for ${t.source_row ? "Excel row " + t.source_row : t.task}`}
                     title="Update allocation or add feedback"
                   >
-                    <span
-                      className={
-                        "rounded-full px-3 py-1 text-xs font-semibold " +
-                        (t.status === "Completed"
-                          ? "bg-emerald-100 text-emerald-800"
-                          : t.status === "Assigned"
-                            ? "bg-indigo-100 text-indigo-800"
-                            : "bg-amber-100 text-amber-800")
-                      }
-                    >
-                      {t.status}
+                    <span className="text-sm font-semibold">
+                      {t.status === "Assigned" ? "Add feedback" : t.status}
                     </span>
                     <MessageSquarePlus size={17} />
                   </button>
                   {t.due && (
-                    <p className="mt-1.5 text-xs text-muted">Due {registerDate(t.due)}</p>
+                    <p className="mt-1.5 text-xs text-muted">TDC · {registerDate(t.due)}</p>
                   )}
                 </td>
               </tr>
@@ -408,8 +392,8 @@ export default function Register() {
           </div>
         ) : (
           <>
-            <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
-              {["All tasks", ...statuses].map((s) => (
+            <div className="mb-6 grid grid-cols-3 gap-3">
+              {["All tasks", ...statuses.slice(1)].map((s) => (
                 <button
                   key={s}
                   aria-pressed={filter === s}
@@ -545,7 +529,7 @@ export default function Register() {
                         {new Set(book.map((r) => r.category)).size} categories
                       </strong>
                       <p>
-                        All start as Assigned with blank deadlines and feedback.
+                        Deadlines and feedback start blank.
                         Importing a previously saved date and row is blocked.
                       </p>
                       {officers.map((o) => (
@@ -615,7 +599,7 @@ export default function Register() {
                         </label>
                       ))}
                       <p className="text-sm">
-                        Status may be blank, Assigned, In progress or Completed.
+                        Leave status blank or select In progress or Completed.
                       </p>
                       {duplicate ? (
                         <p>Choose a different column for each field.</p>
@@ -651,7 +635,7 @@ export default function Register() {
                     </p>
                   )}
                   <label className="block">
-                    Assignment date
+                    Register date
                     <input
                       type="date"
                       className={input}
@@ -696,7 +680,7 @@ export default function Register() {
                           }
                         >
                           {statuses.map((s) => (
-                            <option key={s}>{s}</option>
+                            <option key={s} value={s}>{s === "Assigned" ? "No update" : s}</option>
                           ))}
                         </select>
                       ) : f === "feedback" || f === "task" ? (
@@ -757,7 +741,7 @@ export default function Register() {
                       )}
                       {new Date(h.at).toLocaleString()}
                       <p className="text-muted">
-                        {h.task} · {h.owner} · {h.status} ·{" "}
+                        {h.task} · {h.owner} · {h.status !== "Assigned" && h.status + " · "}
                         {h.due || "No deadline"}
                       </p>
                       <p className="whitespace-pre-wrap">{h.feedback}</p>
