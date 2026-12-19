@@ -1082,7 +1082,7 @@ export default function Page() {
   // infer publicity from keywords: valid station, train, parking, audio, mobile,
   // and miscellaneous policy rows may not contain an advertising keyword.
   const publicityContracts = useMemo(() => registryContracts.filter((contract) => normalizeCode(contract.source?.system) === "eauction"), [registryContracts]);
-  const runningPublicityContracts = useMemo(() => publicityContracts.filter((contract) => normalizeText(contract.status) === "running"), [publicityContracts]);
+  const runningPublicityContracts = useMemo(() => filterPublicityRows(publicityContracts, { status: "running" }), [publicityContracts]);
   const paidEarnings = useMemo(() => earnings.filter((entry) => /paid|received/i.test(String(entry.receipt_type || ""))).length, [earnings]);
   const pendingEarnings = useMemo(() => earnings.filter((entry) => /pending/i.test(String(entry.receipt_type || ""))).length, [earnings]);
 
@@ -1212,6 +1212,7 @@ export default function Page() {
     counts.set(status, (counts.get(status) || 0) + 1);
     return counts;
   }, new Map());
+  publicityStatusCounts.set("running", filterPublicityRows(publicityStatusScope, { status: "running" }).length);
 
   const filteredCommercialContracts = useMemo(() => {
     const q = search.commercial || "";

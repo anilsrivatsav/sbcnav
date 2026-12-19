@@ -40,7 +40,7 @@ models = work / 'backend/models.py'
 text = models.read_text()
 if 'class WorkAllocation(Base):' not in text:
     source = (root / 'backend/models.py').read_text()
-    text += '\n\nclass WorkAllocation(Base):' + source.split('class WorkAllocation(Base):', 1)[1]
+    text += '\n\nfrom sqlalchemy import Index, Integer, JSON, String\n\nclass WorkAllocation(Base):' + source.split('class WorkAllocation(Base):', 1)[1]
     models.write_text(text)
 PY
 cat > "$work/Dockerfile" <<DOCKER
