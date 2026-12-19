@@ -21,6 +21,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, Response
 from fastapi.exceptions import RequestValidationError
 from sqlalchemy import Integer, extract, func, text
+from allocations import router as allocation_router
 from ai_service import query_ai
 from database import SessionLocal, engine, is_sqlite_fallback
 from models import (
@@ -255,6 +256,7 @@ configured_cors_origins = [
 
 app = FastAPI(title="Rail Dashboard API")
 app.include_router(inspection_router)
+app.include_router(allocation_router)
 app.include_router(publicity_router)
 app.include_router(mcdo_router)
 app.include_router(mcdo_monthly_router)

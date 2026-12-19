@@ -70,3 +70,36 @@ Master/Main Sheet imports into Oracle PostgreSQL. It also provides the
 monthly commercial earnings report and update history. Apply migration
 `0031_mcdo_sync` and configure operator/Google access before enabling writes.
 See [MCDO.md](MCDO.md) for setup, recovery and production verification.
+
+## Work Allocation & Feedback
+
+Open the sidebar link or visit `/work-allocation`. This team register uses
+PostgreSQL independently of Sanctioned Works. Run `alembic upgrade head`
+from backend before starting the updated API. Set `WORK_ALLOCATION_KEY`
+to a long random ASCII value in the backend environment (or .env.docker for
+Compose) and restart the API. Without it the register returns 503. Keep
+the key out of Git and frontend build variables. Use HTTPS, allow the
+Vercel origin in CORS_ORIGINS and build the frontend with NEXT_PUBLIC_API_URL
+pointing at that API. Deploy both components.
+
+All key holders can read and edit all entries. Names are self-reported.
+Rotate the key when access changes. The browser requires it again on reload.
+
+For a one-time migration, download the desired sheet tab as UTF-8 CSV.
+Use Import CSV, check the column selections and preview, then confirm.
+Each batch accepts 1–1,000 records up to 5 MB. Task and assignee are
+required. Optional fields are due date (YYYY-MM-DD), status (Assigned,
+In progress or Completed) and feedback. Other columns are omitted.
+Keep the original workbook. Imports append rows without deduplication
+and do not sync changes back to Sheets.
+
+For the Bengaluru Commercial register, choose **Import Excel** instead.
+The first sheet must have an Assignment of Works title dated DD-MM-YYYY in B1.
+Column A holds serial numbers and B contains officer headings, category
+headings and assignment descriptions. The recognized headings are in
+`frontend/app/work-allocation/workbook.ts`. Review the expandable officer
+groups before importing. Repeated serial numbers and unnumbered descriptions
+are retained. Entries start as Assigned without a deadline or feedback.
+The date and original Excel row identify each imported entry. Importing
+overlapping rows for the same date rejects the entire batch. Edit existing
+entries in the register instead of reimporting a revised workbook.

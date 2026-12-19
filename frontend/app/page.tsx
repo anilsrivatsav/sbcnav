@@ -2557,6 +2557,7 @@ export default function Page() {
           <Link href="/eq" aria-label="Emergency Quota forms" title="Emergency Quota forms" className="focus-ring ml-2 mt-4 inline-flex h-10 w-10 items-center justify-center rounded-lg border border-line bg-white text-accent hover:bg-emerald-50">
             <FileText size={20} aria-hidden="true" />
           </Link>
+          <Link href="/work-allocation" className="focus-ring mt-3 block rounded-lg border border-line bg-white p-2 text-center text-sm font-semibold text-accent">Work Allocation &amp; Feedback</Link>
           <div className="mt-5 grid gap-2">
             <ThemeToggle theme={theme} onToggle={toggleTheme} />
           </div>

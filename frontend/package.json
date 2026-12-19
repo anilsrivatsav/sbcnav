@@ -8,13 +8,16 @@
     "start": "next start -p 3000"
   },
   "dependencies": {
+    "@types/papaparse": "^5.5.3",
     "google-auth-library": "^10.9.1",
     "html2canvas-pro": "^2.5.0",
     "jspdf": "^4.2.1",
     "lucide-react": "0.542.0",
     "next": "16.3.2",
+    "papaparse": "^5.7.2",
     "react": "19.2.8",
-    "react-dom": "19.2.8"
+    "react-dom": "19.2.8",
+    "read-excel-file": "^5.8.8"
   },
   "devDependencies": {
     "@types/node": "24.10.1",
