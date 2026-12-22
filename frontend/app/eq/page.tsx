@@ -89,7 +89,7 @@ export default function EqPage() {
       const [{ default: html2canvas }, { jsPDF }] = await Promise.all([import('html2canvas-pro'), import('jspdf')]);
       const canvas = await html2canvas(sheet, { scale: 3, backgroundColor: '#ffffff', useCORS: true, logging: false });
       const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4', compress: true });
-      pdf.addImage(canvas.toDataURL('image/jpeg', 0.94), 'JPEG', 0, 0, 297, 210);
+      pdf.addImage(canvas, 'PNG', 0, 0, 297, 210, undefined, 'FAST');
       pdf.save(`EQ-applications-${new Date().toISOString().slice(0, 10)}.pdf`);
       setStatus('PDF downloaded. Print it on A4 paper in landscape orientation at actual size.');
     } catch (error) { setStatus(error instanceof Error ? `PDF generation failed: ${error.message}` : 'PDF generation failed.'); }
