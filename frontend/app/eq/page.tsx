@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { blankEq, parseEqMessage, type EqData } from './parse';
 import styles from './eq.module.css';
 
@@ -10,6 +10,7 @@ const fields: { key: keyof EqData; label: string; wide?: boolean }[] = [
   { key: 'train', label: 'Train no. & name' }, { key: 'journeyDate', label: 'Journey date' },
   { key: 'pnr', label: 'PNR' }, { key: 'from', label: 'From' }, { key: 'to', label: 'To' },
   { key: 'travelClass', label: 'Class' }, { key: 'berths', label: 'Berths / seats' },
+  { key: 'passengers', label: 'Passenger name' },
   { key: 'mobile', label: 'Passenger mobile' }, { key: 'requesterName', label: 'Requested by — name' },
   { key: 'designation', label: 'Designation' }, { key: 'address', label: 'Address', wide: true },
   { key: 'reason', label: 'Special reason of journey', wide: true },
@@ -17,6 +18,8 @@ const fields: { key: keyof EqData; label: string; wide?: boolean }[] = [
   { key: 'officer', label: 'Recommending officer (optional)' },
   { key: 'officerMobile', label: 'Officer mobile (optional)' },
 ];
+
+const journeyFields = ['pnr', 'train', 'journeyDate', 'from', 'to', 'travelClass', 'passengers', 'mobile'];
 
 function EqForm({ data }: { data: EqData }) {
   const row = (number: string, hindi: string, english: string, value: string, className = '') => (
@@ -59,13 +62,23 @@ function EqForm({ data }: { data: EqData }) {
 export default function EqPage() {
   const [messages, setMessages] = useState(['', '']);
   const [forms, setForms] = useState<EqData[]>([blankEq(), blankEq()]);
+  const previousMessages = useRef<(string | null)[]>([null, null]);
+  const [extractionFeedback, setExtractionFeedback] = useState(['', '']);
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const update = (index: number, patch: Partial<EqData>) => setForms(old => old.map((form, i) => i === index ? { ...form, ...patch } : form));
   const extract = (index: number) => {
-    if (!messages[index].trim()) { setStatus(`Paste a message for form ${index + 1} first.`); return; }
-    update(index, parseEqMessage(messages[index]));
-    setStatus(`Details extracted for form ${index + 1}. Review all fields before downloading.`);
+    const report = (message: string) => setExtractionFeedback(old => old.map((feedback, i) => i === index ? message : feedback));
+    const message = messages[index].trim();
+    if (!message) { report('Paste a request message first.'); return; }
+    const details = parseEqMessage(message);
+    const previousMessage = previousMessages.current[index];
+    update(index, previousMessage !== null && previousMessage !== message ? { ...blankEq(), ...details } : details);
+    previousMessages.current[index] = message;
+    const missing = fields.filter(field => journeyFields.includes(field.key) && !details[field.key]);
+    report(missing.length
+      ? `Check and fill ${missing.map(field => field.label).join(', ')}.`
+      : 'Review the extracted fields before downloading.');
   };
   const download = async () => {
     const sheet = document.getElementById('eq-pdf-sheet');
@@ -85,7 +98,24 @@ export default function EqPage() {
   return <main className={styles.page}>
     <div className={styles.top}><div><Link href="/" className={styles.back}>← Dashboard</Link><h1>Emergency Quota forms</h1><p>Paste up to two requests, review the extracted details, then download one landscape A4 PDF with two upright forms.</p></div><button className={styles.download} disabled={busy} onClick={download}>{busy ? 'Preparing PDF…' : 'Download 2-form PDF'}</button></div>
     <p className={styles.note}>Messages stay in this browser. The form leaves signature and officer details blank unless you enter them.</p>
-    <div className={styles.editors}>{forms.map((form, index) => <section className={styles.editor} key={index}><h2>Form {index + 1}</h2><label className={styles.messageLabel} htmlFor={`eq-message-${index}`}>Request message</label><textarea id={`eq-message-${index}`} value={messages[index]} onChange={event => setMessages(old => old.map((item, i) => i === index ? event.target.value : item))} placeholder="Example: Train 16348, DOJ 16/10/2026, PNR 4656529053, from CCT to KQJ, class SL, 2 berths. Passenger 1: Anitha (F/37). Passenger 2: Akash (M/16). Mobile: 8086755383. Requested by: Krishna Raj. Designation: CCTC. Reason: Travelling home with child."/><button className={styles.extract} onClick={() => extract(index)}>Extract details</button><div className={styles.fields}>{fields.map(field => <label key={field.key} className={field.wide ? styles.wide : ''}><span>{field.label}</span>{field.wide ? <textarea value={form[field.key] as string} onChange={event => update(index, { [field.key]: event.target.value })} rows={2}/> : <input value={form[field.key] as string} onChange={event => update(index, { [field.key]: event.target.value })}/>}</label>)}{form.passengers.map((passenger, passengerIndex) => <label key={passengerIndex}><span>Passenger {passengerIndex + 1}</span><input value={passenger} onChange={event => update(index, { passengers: form.passengers.map((name, i) => i === passengerIndex ? event.target.value : name) })}/></label>)}</div></section>)}</div>
+    <div className={styles.editors}>{forms.map((form, index) => <section className={styles.editor} key={index}>
+      <h2>Form {index + 1}</h2>
+      <label className={styles.messageLabel} htmlFor={`eq-message-${index}`}>Request message</label>
+      <textarea id={`eq-message-${index}`} value={messages[index]} onChange={event => setMessages(old => old.map((item, i) => i === index ? event.target.value : item))} placeholder="Example: Train 16348, DOJ 16/10/2026, PNR 4656529053, from CCT to KQJ, class SL, 2 berths. Passenger 1: Anitha (F/37). Passenger 2: Akash (M/16). Mobile: 8086755383. Requested by: Krishna Raj. Designation: CCTC. Reason: Travelling home with child."/>
+      <button className={styles.extract} onClick={() => extract(index)}>Extract details</button>
+      <p role="status" className={styles.messageLabel}>{extractionFeedback[index]}</p>
+      <div className={styles.fields}>{fields.map(field => field.key === 'passengers' ? form.passengers.map((passenger, passengerIndex) => (
+        <label key={`passenger-${passengerIndex}`}>
+          <span>{field.label} {passengerIndex + 1}</span>
+          <input value={passenger} onChange={event => update(index, { passengers: form.passengers.map((name, i) => i === passengerIndex ? event.target.value : name) })}/>
+        </label>
+      )) : (
+        <label key={field.key} className={field.wide ? styles.wide : ''}>
+          <span>{field.label}</span>
+          {field.wide ? <textarea value={form[field.key]} onChange={event => update(index, { [field.key]: event.target.value })} rows={2}/> : <input value={form[field.key]} onChange={event => update(index, { [field.key]: event.target.value })}/>}
+        </label>
+      ))}</div>
+    </section>)}</div>
     <div className={styles.previewHeading}><h2>A4 landscape preview</h2><span>{status || 'Two A5-sized forms on one sheet'}</span></div>
     <div className={styles.previewScroller}><div id="eq-pdf-sheet" className={styles.sheet}><EqForm data={forms[0]}/><div className={styles.cutLine}/><EqForm data={forms[1]}/></div></div>
   </main>;
