@@ -2546,6 +2546,10 @@ export default function Page() {
             <NavButton active={view === "works"} icon={Wrench} label="Sanctioned Works" hint="PA sanctioned works and station links" onClick={() => setView("works")} />
             <NavButton active={view === "reports"} icon={FileText} label="Reports" hint="License fee and unit alerts" onClick={() => setView("reports")} />
             <NavButton active={view === "mcdo"} icon={RefreshCw} label="MCDO" hint="IREPS, Google Sheets and Oracle updates" onClick={() => setView("mcdo")} />
+            <Link href="/dar" className="focus-ring flex w-full items-center gap-3 rounded-xl border border-transparent px-3 py-2.5 text-sm font-black text-muted hover:border-line hover:bg-surfaceStrong hover:text-ink">
+              <span className="rounded-lg bg-surfaceStrong p-1.5"><FileText size={16} aria-hidden="true" /></span>
+              DAR
+            </Link>
             <NavButton active={view === "ai"} icon={Bot} label="Ask AI" hint="Talk to any table safely" onClick={() => setView("ai")} />
             <NavButton active={view === "settings"} icon={SettingsIcon} label="Settings" hint="Fetch, sync, import, and database controls" onClick={() => setView("settings")} />
           </nav>

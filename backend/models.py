@@ -1028,3 +1028,15 @@ class WorkAllocation(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     version: Mapped[int] = mapped_column(Integer, nullable=False)
     record: Mapped[dict] = mapped_column(JSON, nullable=False)
+
+class DarRegister(Base):
+    __tablename__ = "dar_register"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    ciphertext: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class DarSession(Base):
+    __tablename__ = "dar_sessions"
+    digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    expires: Mapped[int] = mapped_column(Integer, nullable=False)
