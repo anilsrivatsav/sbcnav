@@ -22,6 +22,7 @@ type LotRow = {
   saved?: Price;
   proposed?: Price;
   working?: Price;
+  excelSource?: string;
   current?: CurrentLot;
   schedule?: AuctionLot;
 };
@@ -42,10 +43,46 @@ function amount(value: string | number) {
   return Number.isFinite(normalized) ? NUMBER.format(normalized) : String(value);
 }
 
+
+// Keep punctuation in identifiers. An asset can have several auctions and rates.
+const exactId = (s?: string) => String(s ?? '').trim().toUpperCase();
+function auctionDay(value?: string) {
+  const raw = String(value ?? '').trim();
+  const match = raw.match(/^(\d{2})[/-](\d{2})[/-](\d{4})$/);
+  return match ? [match[3], match[2], match[1]].join('-') : day(raw);
+}
+
+function excelKey(lot?: string, catalogue?: string, date?: string) {
+  const dateKey = auctionDay(date);
+  if (!exactId(lot) || !exactId(catalogue) || !/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return '';
+  return JSON.stringify([exactId(lot), exactId(catalogue), dateKey]);
+}
+
+function excelPrices(assets: Asset[]) {
+  const prices = new Map<string, Price | null>();
+  for (const asset of assets) for (const w of asset.workings) {
+    const key = excelKey(w.lot, w.catalogue, w.date);
+    if (!key || !/^SBC-/i.test(w.catalogue.trim()) || !w.lot.includes('-')) continue;
+    const valid = w.value != null && Number.isFinite(w.value) && w.value > 0 && exactId(w.rate_unit);
+    // Duplicate identities require review even when the numbers happen to agree.
+    prices.set(key, !prices.has(key) && valid
+      ? { value: w.value, unit: w.rate_unit, note: w.justification } : null);
+  }
+  return prices;
+}
+
 export function buildLotRows(
   assets: Asset[], current: CurrentLot[], upcoming: AuctionLot[] | undefined, archived: AuctionLot[], today: string,
 ) {
   const rows = new Map<string, LotRow>();
+  const excel = excelPrices(assets);
+  const confirmed = new Map<string, string>();
+  for (const a of assets) for (const event of a.events) {
+    confirmed.set(excelKey(event.lot, event.catalogue, event.date), exactId(event.rate_unit));
+  }
+  for (const entry of current) {
+    confirmed.set(excelKey(entry.lot, entry.catalogue, entry.date || entry.auctionSchedule?.date), exactId(entry.rate_unit));
+  }
   const announced = new Set(upcoming);
   const upcomingByDay = new Map<string, LotRow[]>();
 
@@ -61,6 +98,7 @@ export function buildLotRows(
 
   for (const scheduled of [...archived.filter(lot => !lot.current), ...announced]) {
     const date = day(scheduled.start);
+    confirmed.set(excelKey(scheduled.lot, scheduled.catalogue, date), exactId(scheduled.review.rate_unit));
     const row = auctionRow(identity(scheduled.lot), scheduled.lot, scheduled.catalogue, date);
     row.category = scheduled.category;
     row.description = scheduled.description;
@@ -135,12 +173,25 @@ export function buildLotRows(
       target.scope ||= working.scope;
       target.status ||= 'Workbook record';
       target.working = { value: working.value, note: working.justification, unit: working.rate_unit };
+      const sourceKey = excelKey(working.lot, working.catalogue, date);
+      if (excel.get(sourceKey) && confirmed.get(sourceKey) === exactId(working.rate_unit) &&
+          exactId(target.lot) === exactId(working.lot) && exactId(target.catalogue) === exactId(working.catalogue)) {
+        target.excelSource = 'Excel verified';
+      }
     }
     for (const contract of asset.contracts) {
       const row = auctionRow(asset.id, contract.lot, '', day(contract.date), JSON.stringify(['contract', contract.number]));
       row.category = asset.category;
       row.description = asset.description;
       row.scope = asset.scope;
+      const fields = contract.fields;
+      const price = fields && excel.get(excelKey(fields.lot, fields.catalogue, fields.auction_date));
+      if (price && contract.number && exactId(contract.lot) === exactId(fields.lot) &&
+          exactId(price.unit) === exactId(fields.rate_unit)) {
+        row.working = price;
+        row.excelSource = 'Excel verified · Auction ' + displayDate(auctionDay(fields.auction_date));
+        row.catalogue = fields.catalogue;
+      }
       row.status = contract.status ? `Contract · ${contract.status}` : 'Contract';
     }
     for (const reference of asset.references || []) {
@@ -251,7 +302,8 @@ function RowCells({ row, onExpand, expanded }: { row: LotRow; onExpand: () => vo
       {showProposed && <p className="mt-2"><small className="block">Proposed</small>{amount(proposed!.value!)} <small>{proposed?.unit}</small></p>}
     </details> : row.upcoming ? 'Pending evidence' : '—'}</td>
     <td className={`${cell} min-w-44 whitespace-pre-line break-words text-xs leading-5`}>
-      {note || '—'}
+      {row.excelSource && <small className="block font-semibold text-emerald-800">{row.excelSource}</small>}
+      {row.excelSource ? savedNote.replace(/^\[Excel verified\]\s*/i, '') || 'Justification missing in Excel' : note || '—'}
     </td>
   </>;
 }
