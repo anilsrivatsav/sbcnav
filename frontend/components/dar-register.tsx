@@ -5,7 +5,7 @@ import {DarAnalysis,counts,dimensionNames,value,isOpen,dueState} from "./dar-ana
 import {LayoutDashboard,Files,Timer,CircleCheck,CircleDashed,Table2,LockKeyhole, Plus, X} from "lucide-react";
 async function darResponse<T>(response:Response, fallback:string):Promise<T>{
   const data=await response.json().catch(()=>null);
-  if(!response.ok||!data)throw Error(typeof data?.detail==="string"?data.detail:fallback);
+  if(!response.ok||!data)throw Error(typeof data?.detail==="string"?data.detail:typeof data?.message==="string"?data.message:fallback);
   return data;
 }
 import {blank, closed, labels, parseRegister, statuses, summarize, today, type DarCase, type Register} from "../lib/dar";
@@ -70,9 +70,11 @@ export function DarRegister() {
     } catch(e){setError(message(e));} finally{setBusy(false);}
   }
   if(access)return <Workspace grant={access.grant} lock={lock}/>;
-  return <form onSubmit={unlock} className={panel+" mx-auto mt-16 max-w-sm space-y-4 p-6"}>
-    <LockKeyhole className="text-emerald-700"/>
-    <h2 className="text-lg font-bold">Unlock DAR</h2>
+  return <form onSubmit={unlock} className={panel+" mx-auto mt-10 max-w-md space-y-5 overflow-hidden p-7 shadow-sm"}>
+    <div className="-mx-7 -mt-7 flex items-center gap-4 bg-[#10293a] px-7 py-6 text-white">
+      <LockKeyhole className="text-teal-300" size={26}/><div><div className="text-xs font-semibold uppercase tracking-widest text-teal-200">SBC Division</div><h1 className="text-xl font-bold">DAR case register</h1></div>
+    </div>
+    
     <p className="text-sm text-slate-600">Enter your DAR password to view personnel records. DAR locks after 15 minutes or when you leave this workspace.</p>
     <label className="block text-sm">DAR password<input type="password" name="password" required maxLength={256} autoComplete="off" className={input+" mt-2 w-full"}/></label>
     <button disabled={busy} className={primary+" w-full"}>Unlock DAR</button>
@@ -86,6 +88,8 @@ function Workspace({grant,lock}:{grant:string;lock:(reason?:string)=>void}){
   const [query,setQuery]=useState("");
   const [filters,setFilters]=useState<Record<number,string>>({});
   const [due,setDue]=useState("");
+  const [navOpen,setNavOpen]=useState(false);
+  const [review,setReview]=useState(false);
   const [more,setMore]=useState(false);
   const [sort,setSort]=useState("File no.");
   const [draft,setDraft]=useState<DarCase|null>(null);
@@ -113,10 +117,10 @@ function Workspace({grant,lock}:{grant:string;lock:(reason?:string)=>void}){
     }catch{setError("Could not read cases. Choose a DAR workbook with a Sheet2 register.");}
     finally{setBusy(false);}
   }
-  function navigate(i:number){setPage(i);}
-  function clear(){setQuery("");setFilters({});setDue("");}
+  function navigate(i:number){setPage(i);setNavOpen(false);window.scrollTo(0,0);}
+  function clear(){setQuery("");setFilters({});setDue("");setReview(false);}
   const cases=data?.cases??[];
-  const matches=cases.filter(c=>Object.entries(filters).every(([k,v])=>!v||value(c,+k)===v)&&
+  const matches=cases.filter(c=>(!review||(!c.fields[19]&&!!c.fields[21]))&&Object.entries(filters).every(([k,v])=>!v||value(c,+k)===v)&&
     (!due||dueState(c)===due)&&[...c.fields,c.action,c.due].some(v=>v.toLowerCase().includes(query.trim().toLowerCase())));
   const groups=[matches,matches,matches.filter(isOpen),matches.filter(closed),matches.filter(c=>!c.fields[19]),matches];
   const visible=[...groups[page]].sort((a,b)=>{
@@ -125,7 +129,7 @@ function Workspace({grant,lock}:{grant:string;lock:(reason?:string)=>void}){
   });
   const summary=page===5;
   const icons=[LayoutDashboard,Files,Timer,CircleCheck,CircleDashed,Table2];
-  const active=[...Object.entries(filters).filter(([,v])=>v).map(([k,v])=>dimensionNames[+k]+" · "+v),due,query].filter(Boolean);
+  const active=[...Object.entries(filters).filter(([,v])=>v).map(([k,v])=>dimensionNames[+k]+" · "+v),due,query,review?"Penalty advice dated, status missing":""].filter(Boolean);
   function dropdown(i:number){
     return <select key={i} aria-label={dimensionNames[i]} className={input+" w-full truncate"} value={filters[i]||""} onChange={e=>setFilters({...filters,[i]:e.target.value})}>
       <option value="">{dimensionNames[i]} · All</option>
@@ -135,13 +139,17 @@ function Workspace({grant,lock}:{grant:string;lock:(reason?:string)=>void}){
   return <div className="grid min-w-0 gap-5 lg:grid-cols-[212px_minmax(0,1fr)]">
     <aside className="min-w-0 print:hidden">
       <div className="rounded-2xl bg-[#10293a] p-3 text-white lg:sticky lg:top-5">
-        <div className="px-3 pb-4 pt-2"><h1 className="text-2xl font-bold">DAR</h1><span className="text-xs text-slate-300">Commercial · SBC Division</span></div>
-        <nav aria-label="DAR" className="flex flex-wrap gap-1 lg:grid">
+        <div className="flex items-center justify-between gap-2 lg:hidden">
+          <button className="rounded-lg bg-teal-600 px-3 py-2 text-sm font-bold" aria-expanded={navOpen} onClick={()=>setNavOpen(!navOpen)}>DAR menu {navOpen?"−":"+"}</button>
+          <button onClick={()=>lock()} className="flex items-center gap-2 px-2 text-sm"><LockKeyhole size={15}/>Lock DAR</button>
+        </div>
+        <div className="hidden px-3 pb-4 pt-2 lg:block"><h1 className="text-2xl font-bold">DAR</h1><span className="text-xs text-slate-300">Commercial · SBC Division</span></div>
+        <nav aria-label="DAR" className={(navOpen?"mt-2 grid grid-cols-2":"hidden")+" gap-1 lg:grid lg:grid-cols-1"}>
           {sections.map((name,i)=>{const Icon=icons[i];return <button key={name} onClick={()=>navigate(i)} aria-current={i===page?"page":undefined}
             className={"flex items-center gap-2 rounded-xl px-3 py-3 text-left text-sm font-semibold "+(i===page?"bg-teal-600 text-white":"text-slate-200 hover:bg-white/10")}>
             <Icon size={16}/>{name}{data&&i>0&&i<5&&<span className="ml-auto text-xs">{groups[i].length}</span>}</button>;})}
         </nav>
-        <button onClick={()=>lock()} className="mt-3 flex w-full items-center gap-2 border-t border-white/20 px-3 py-3 text-sm"><LockKeyhole size={15}/>Lock DAR</button>
+        <button onClick={()=>lock()} className="mt-3 hidden w-full items-center lg:flex gap-2 border-t border-white/20 px-3 py-3 text-sm"><LockKeyhole size={15}/>Lock DAR</button>
       </div>
     </aside>
     <section className="min-w-0 space-y-4">
@@ -181,13 +189,20 @@ function Workspace({grant,lock}:{grant:string;lock:(reason?:string)=>void}){
         </div>
       </div>}
       {active.length>0&&<p className="break-words text-sm font-medium text-teal-800">{active.join(" / ")}</p>}
-      {data&&page===0&&<DarAnalysis rows={matches} go={navigate} pick={(i,v)=>{setFilters({...filters,[i]:v});navigate(1);}} deadline={v=>{setDue(v);setMore(true);navigate(1);}}/>}
+      {data&&page===0&&<DarAnalysis review={()=>{setReview(true);navigate(4);}} rows={matches} go={navigate} pick={(i,v)=>{setFilters({...filters,[i]:v});navigate(1);}} deadline={v=>{setDue(v);setMore(true);navigate(1);}}/>}
       {data&&page!==0&&<div className={panel+" overflow-x-auto print:overflow-visible"}>
         {!summary&&<div className="flex flex-wrap items-center justify-between gap-2 p-4 text-sm">
           <span>Choose a file to view its details and history.</span>
           <label>Sort by <select className={input} value={sort} onChange={e=>setSort(e.target.value)}>{["File no.","Employee","Station","Due date"].map(n=><option key={n}>{n}</option>)}</select></label>
         </div>}
-        <table className="w-full text-left text-sm print:text-xs">
+        {!summary&&<div className="divide-y border-t md:hidden">{visible.map(c=>
+          <button key={c.id} disabled={busy} onClick={()=>{setError("");setDraft(c);}} className="block w-full space-y-1 p-4 text-left text-sm">
+            <span className="block font-bold text-teal-800">{c.fields[5]}</span>
+            <span className="block font-semibold">{c.fields[6]} · {c.fields[9]||"Station unknown"}</span>
+            <span className="block text-slate-500">{c.fields[4]||"Charge not recorded"} · {c.fields[19]||"Status missing"}</span>
+            {c.due&&!closed(c)&&<span className="block">{dueState(c)} · {c.due}</span>}
+          </button>)}</div>}
+        <table className={(summary?"":"hidden md:table ")+"w-full text-left text-sm print:text-xs"}>
           <thead className="bg-slate-50 text-slate-600"><tr>{(summary?summaryHeaders:["File no.","Employee","Station","Charge","Category","Current status","Next action"]).map(h=><th className="px-3 py-3" key={h}>{h}</th>)}</tr></thead>
           <tbody>{summary?summarize(matches.map(c=>c.fields)).map((row,i)=><tr key={i} className="border-t last:bg-teal-50 last:font-bold">{row.map((v,j)=><td key={j} className="p-3 print:p-1">{v}</td>)}</tr>):
             visible.map(c=>{

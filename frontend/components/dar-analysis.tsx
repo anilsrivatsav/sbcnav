@@ -18,14 +18,14 @@ const card="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm";
 const chartColors=["#087f75","#4674ba","#d19135","#94a3b8","#7c66ad"];
 const percent=(n:number,d:number)=>d?Math.round(n/d*100)+"%":"—";
 
-export function DarAnalysis({rows,go,pick,deadline}:{rows:DarCase[];go:(page:number)=>void;pick:(key:number,value:string)=>void;deadline:(v:string)=>void}){
+export function DarAnalysis({rows,go,pick,deadline,review}:{review:()=>void;rows:DarCase[];go:(page:number)=>void;pick:(key:number,value:string)=>void;deadline:(v:string)=>void}){
   const open=rows.filter(isOpen).length,done=rows.filter(closed).length;
   const unknown=rows.length-open-done;
   const tiles=[
     {name:"Total cases",n:rows.length,page:1,icon:Files,color:"text-slate-700",hint:"In current selection"},
     {name:"Open",n:open,page:2,icon:Timer,color:"text-blue-700",hint:"Recorded active status"},
     {name:"Closed",n:done,page:3,icon:CircleCheck,color:"text-teal-700",hint:percent(done,rows.length)+" of all selected"},
-    {name:"Status missing",n:unknown,page:4,icon:CircleDashed,color:"text-amber-700",hint:"Awaiting classification"}
+    {name:"Status missing",n:unknown,page:4,icon:CircleDashed,color:"text-amber-700",hint:"No status recorded"}
   ];
   function bars(index:number,title:string,limit=6){
     const entries=counts(rows,index);
@@ -54,6 +54,9 @@ export function DarAnalysis({rows,go,pick,deadline}:{rows:DarCase[];go:(page:num
         <span className="text-xs text-slate-500">{t.hint}</span>
       </button>
     )}</div>
+    {rows.some(c=>!c.fields[19]&&c.fields[21])&&<button className="w-full rounded-xl border border-amber-200 bg-amber-50 p-4 text-left text-sm text-amber-950" onClick={review}>
+      <strong>Review {rows.filter(c=>!c.fields[19]&&c.fields[21]).length} records</strong> with a penalty advice date and no current status. Confirm the outcome before counting these as closed.
+    </button>}
     {!rows.length?<p className={card}>No matching records. Try clearing the filters.</p>:<>
       <div className="grid gap-4 xl:grid-cols-2">
         {bars(19,"Case status")}
