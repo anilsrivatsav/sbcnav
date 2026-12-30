@@ -1,22 +1,27 @@
 "use client";
 
 import {useEffect, useRef, useState, type FormEvent} from "react";
-import {LockKeyhole, Plus, X} from "lucide-react";
-import {deskflowResponse} from "../lib/deskflow-errors";
+import {DarAnalysis,counts,dimensionNames,value,isOpen,dueState} from "./dar-analysis";
+import {LayoutDashboard,Files,Timer,CircleCheck,CircleDashed,Table2,LockKeyhole, Plus, X} from "lucide-react";
+async function darResponse<T>(response:Response, fallback:string):Promise<T>{
+  const data=await response.json().catch(()=>null);
+  if(!response.ok||!data)throw Error(typeof data?.detail==="string"?data.detail:fallback);
+  return data;
+}
 import {blank, closed, labels, parseRegister, statuses, summarize, today, type DarCase, type Register} from "../lib/dar";
 
 const button = "rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold hover:bg-slate-100 disabled:opacity-50";
 const primary = "rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50";
 const input = "min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900";
 const panel = "rounded-xl border border-slate-200 bg-white";
-const sections = ["Case register","Open cases","Closed cases","DPO summary"];
+const sections = ["Overview","Case register","Open cases","Closed cases","Status missing","DPO summary"];
 const summaryHeaders = ["Current status","VIG major","VIG minor","Non-VIG major","Non-VIG minor","Unclassified","Total"];
 type Grant = {grant:string;expires:number};
 
-function request(token:string, endpoint:string, grant:string, body?:object) {
-  return fetch("/api/deskflow/dar-"+endpoint, {
+function request(endpoint:string, grant:string, body?:object) {
+  return fetch("/api/dar/"+endpoint, {
     method:body?"POST":"GET", cache:"no-store", keepalive:endpoint==="lock",
-    headers:{"Content-Type":"application/json",Authorization:"Bearer "+token,"X-DAR-Token":grant},
+    headers:{"Content-Type":"application/json","X-DAR-Token":grant},
     body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(20000)
   });
 }
@@ -24,7 +29,7 @@ function message(e:unknown) {
   return e instanceof Error ? e.message : "Unable to open the register.";
 }
 
-export function DeskflowDar({token}:{token:string}) {
+export function DarRegister() {
   const [access,setAccess]=useState<Grant|null>(null);
   const [error,setError]=useState("");
   const [busy,setBusy]=useState(false);
@@ -33,7 +38,7 @@ export function DeskflowDar({token}:{token:string}) {
   function lock(reason="") {
     const grant=current.current;
     current.current="";
-    if(grant) void request(token,"lock",grant,{}).catch(()=>{});
+    if(grant) void request("lock",grant,{}).catch(()=>{});
     setAccess(null);
     setError(reason);
   }
@@ -44,9 +49,9 @@ export function DeskflowDar({token}:{token:string}) {
     return ()=>{
       mounted.current=false;
       window.removeEventListener("pagehide",close);
-      if(current.current) void request(token,"lock",current.current,{}).catch(()=>{});
+      if(current.current) void request("lock",current.current,{}).catch(()=>{});
     };
-  },[token]);
+  },[]);
   useEffect(()=>{
     if(!access)return;
     const timeout=setTimeout(()=>lock("DAR session expired."),access.expires*1000-Date.now());
@@ -58,28 +63,31 @@ export function DeskflowDar({token}:{token:string}) {
     e.currentTarget.reset();
     setBusy(true);setError("");
     try {
-      const data=await deskflowResponse<Grant>(await request(token,"unlock","",{password}),"Unlock failed.");
-      if(!mounted.current){void request(token,"lock",data.grant,{}).catch(()=>{});return;}
+      const data=await darResponse<Grant>(await request("unlock","",{password}),"Unlock failed.");
+      if(!mounted.current){void request("lock",data.grant,{}).catch(()=>{});return;}
       current.current=data.grant;
       setAccess(data);
     } catch(e){setError(message(e));} finally{setBusy(false);}
   }
-  if(access)return <Workspace token={token} grant={access.grant} lock={lock}/>;
+  if(access)return <Workspace grant={access.grant} lock={lock}/>;
   return <form onSubmit={unlock} className={panel+" mx-auto mt-16 max-w-sm space-y-4 p-6"}>
     <LockKeyhole className="text-emerald-700"/>
     <h2 className="text-lg font-bold">Unlock DAR</h2>
-    <p className="text-sm text-slate-600">Personnel records require separate access. DAR locks after 15 minutes or when you leave this workspace.</p>
+    <p className="text-sm text-slate-600">Enter your DAR password to view personnel records. DAR locks after 15 minutes or when you leave this workspace.</p>
     <label className="block text-sm">DAR password<input type="password" name="password" required maxLength={256} autoComplete="off" className={input+" mt-2 w-full"}/></label>
     <button disabled={busy} className={primary+" w-full"}>Unlock DAR</button>
     {error&&<p role="alert" className="text-sm text-red-700">{error}</p>}
   </form>;
 }
 
-function Workspace({token,grant,lock}:{token:string;grant:string;lock:(reason?:string)=>void}){
+function Workspace({grant,lock}:{grant:string;lock:(reason?:string)=>void}){
   const [data,setData]=useState<Register|null>(null);
   const [page,setPage]=useState(0);
   const [query,setQuery]=useState("");
-  const [type,setType]=useState("");
+  const [filters,setFilters]=useState<Record<number,string>>({});
+  const [due,setDue]=useState("");
+  const [more,setMore]=useState(false);
+  const [sort,setSort]=useState("File no.");
   const [draft,setDraft]=useState<DarCase|null>(null);
   const [pending,setPending]=useState<DarCase[]>([]);
   const [busy,setBusy]=useState(false);
@@ -87,11 +95,11 @@ function Workspace({token,grant,lock}:{token:string;grant:string;lock:(reason?:s
   async function sync(changes?:DarCase[]){
     setBusy(true);setError("");
     try {
-      const response=await request(token,"cases",grant,changes?{version:data?.version,cases:changes}:undefined);
+      const response=await request("cases",grant,changes?{version:data?.version,cases:changes}:undefined);
       if([401,403].includes(response.status)){lock("Access expired. Unlock again.");return;}
-      const updated=await deskflowResponse<Register>(response,"Could not load DAR.");
+      const updated=await darResponse<Register>(response,"Could not load DAR.");
       setData(updated);setDraft(null);setPending([]);
-      if(changes)navigate(0);
+      if(changes){clear();navigate(1);}
     } catch(e){setError(message(e));}finally{setBusy(false);}
   }
   useEffect(()=>{void sync();},[grant]);
@@ -105,24 +113,41 @@ function Workspace({token,grant,lock}:{token:string;grant:string;lock:(reason?:s
     }catch{setError("Could not read cases. Choose a DAR workbook with a Sheet2 register.");}
     finally{setBusy(false);}
   }
-  function navigate(i:number){setPage(i);setQuery("");setType("");}
+  function navigate(i:number){setPage(i);}
+  function clear(){setQuery("");setFilters({});setDue("");}
   const cases=data?.cases??[];
-  const groups=[cases,cases.filter(c=>!closed(c)),cases.filter(closed)];
-  const visible=(groups[page]??[]).filter(c=>(!type||c.fields[4].toLowerCase()===type.toLowerCase())&&
-    c.fields.some(v=>v.toLowerCase().includes(query.trim().toLowerCase())));
-  const summary=page===3;
-  return <div className="grid min-w-0 gap-5 lg:grid-cols-[185px_minmax(0,1fr)]">
-    <aside className="print:hidden">
-      <nav aria-label="DAR" className="flex flex-wrap gap-1 lg:grid">
-        {sections.map((name,i)=><button key={name} onClick={()=>navigate(i)} aria-current={i===page?"page":undefined}
-          className={"flex items-center justify-between gap-2 text-left "+(i===page?primary:button)}>
-          {name}<span>{data&&groups[i]?.length}</span></button>)}
-      </nav>
-      <button onClick={()=>lock()} className={button+" mt-4 flex items-center gap-2"}><LockKeyhole size={15}/>Lock DAR</button>
+  const matches=cases.filter(c=>Object.entries(filters).every(([k,v])=>!v||value(c,+k)===v)&&
+    (!due||dueState(c)===due)&&[...c.fields,c.action,c.due].some(v=>v.toLowerCase().includes(query.trim().toLowerCase())));
+  const groups=[matches,matches,matches.filter(isOpen),matches.filter(closed),matches.filter(c=>!c.fields[19]),matches];
+  const visible=[...groups[page]].sort((a,b)=>{
+    const key=(c:DarCase)=>sort==="Due date"?c.due||"9999":c.fields[sort==="Employee"?6:sort==="Station"?9:5];
+    return key(a).localeCompare(key(b),"en",{numeric:true});
+  });
+  const summary=page===5;
+  const icons=[LayoutDashboard,Files,Timer,CircleCheck,CircleDashed,Table2];
+  const active=[...Object.entries(filters).filter(([,v])=>v).map(([k,v])=>dimensionNames[+k]+" · "+v),due,query].filter(Boolean);
+  function dropdown(i:number){
+    return <select key={i} aria-label={dimensionNames[i]} className={input+" w-full truncate"} value={filters[i]||""} onChange={e=>setFilters({...filters,[i]:e.target.value})}>
+      <option value="">{dimensionNames[i]} · All</option>
+      {counts(cases,i).map(([v])=><option key={v} value={v}>{v}</option>)}
+    </select>;
+  }
+  return <div className="grid min-w-0 gap-5 lg:grid-cols-[212px_minmax(0,1fr)]">
+    <aside className="min-w-0 print:hidden">
+      <div className="rounded-2xl bg-[#10293a] p-3 text-white lg:sticky lg:top-5">
+        <div className="px-3 pb-4 pt-2"><h1 className="text-2xl font-bold">DAR</h1><span className="text-xs text-slate-300">Commercial · SBC Division</span></div>
+        <nav aria-label="DAR" className="flex flex-wrap gap-1 lg:grid">
+          {sections.map((name,i)=>{const Icon=icons[i];return <button key={name} onClick={()=>navigate(i)} aria-current={i===page?"page":undefined}
+            className={"flex items-center gap-2 rounded-xl px-3 py-3 text-left text-sm font-semibold "+(i===page?"bg-teal-600 text-white":"text-slate-200 hover:bg-white/10")}>
+            <Icon size={16}/>{name}{data&&i>0&&i<5&&<span className="ml-auto text-xs">{groups[i].length}</span>}</button>;})}
+        </nav>
+        <button onClick={()=>lock()} className="mt-3 flex w-full items-center gap-2 border-t border-white/20 px-3 py-3 text-sm"><LockKeyhole size={15}/>Lock DAR</button>
+      </div>
     </aside>
     <section className="min-w-0 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-xl font-bold">DAR · {sections[page]}</h2>
+        <div><h2 className="text-2xl font-bold tracking-tight">{sections[page]}</h2>
+          {data&&<p className="mt-1 text-sm text-slate-500">{visible.length} of {cases.length} cases · DAR register</p>}</div>
         <div className="flex flex-wrap gap-2 print:hidden">
           <button className={button} disabled={busy} onClick={()=>void sync()}>Reload</button>
           {summary?<button className={button} onClick={()=>window.print()}>Print summary</button>:<>
@@ -141,14 +166,30 @@ function Workspace({token,grant,lock}:{token:string;grant:string;lock:(reason?:s
       </div>}
       {error&&!draft&&<p role="alert" className="text-sm text-red-700">{error}</p>}
       {busy&&<p role="status">Working…</p>}
-      {data&&<div className={panel+" overflow-x-auto"}>
-        {!summary&&<div className="flex flex-wrap items-center gap-2 p-4">
-          <input type="search" aria-label="Search cases" placeholder="Search file, employee, station or status" value={query} onChange={e=>setQuery(e.target.value)} className={input+" flex-1"}/>
-          <select className={input} aria-label="Charge type" value={type} onChange={e=>setType(e.target.value)}><option value="">All types</option><option>Major</option><option>Minor</option></select>
+      {data&&<div className={panel+" space-y-3 p-4 print:hidden"}>
+        <div className="flex flex-wrap items-center gap-2">
+          <input type="search" aria-label="Search cases" placeholder="Search files, employees, stations or remarks" value={query} onChange={e=>setQuery(e.target.value)} className={input+" w-full sm:flex-1"}/>
+          <button className={button} aria-expanded={more} onClick={()=>setMore(!more)}>{more?"Fewer filters":"More filters"}</button>
+          <button className="px-2 text-sm font-semibold text-teal-800" onClick={clear}>Clear filters</button>
+        </div>
+        <div className="grid grid-cols-2 gap-2 xl:grid-cols-4">
+          {[4,3,9,19].map(dropdown)}
+          {more&&<>{[8,13,16,1].map(dropdown)}
+            <select className={input} aria-label="Due date filter" value={due} onChange={e=>setDue(e.target.value)}>
+              <option value="">Due date · All</option>{["Overdue","Due today","Upcoming","No due date","Closed"].map(d=><option key={d}>{d}</option>)}
+            </select></>}
+        </div>
+      </div>}
+      {active.length>0&&<p className="break-words text-sm font-medium text-teal-800">{active.join(" / ")}</p>}
+      {data&&page===0&&<DarAnalysis rows={matches} go={navigate} pick={(i,v)=>{setFilters({...filters,[i]:v});navigate(1);}} deadline={v=>{setDue(v);setMore(true);navigate(1);}}/>}
+      {data&&page!==0&&<div className={panel+" overflow-x-auto print:overflow-visible"}>
+        {!summary&&<div className="flex flex-wrap items-center justify-between gap-2 p-4 text-sm">
+          <span>Choose a file to view its details and history.</span>
+          <label>Sort by <select className={input} value={sort} onChange={e=>setSort(e.target.value)}>{["File no.","Employee","Station","Due date"].map(n=><option key={n}>{n}</option>)}</select></label>
         </div>}
-        <table className="w-full text-left text-sm">
+        <table className="w-full text-left text-sm print:text-xs">
           <thead className="bg-slate-50 text-slate-600"><tr>{(summary?summaryHeaders:["File no.","Employee","Station","Charge","Category","Current status","Next action"]).map(h=><th className="px-3 py-3" key={h}>{h}</th>)}</tr></thead>
-          <tbody>{summary?summarize(cases.map(c=>c.fields)).map((row,i)=><tr key={i} className="border-t last:font-bold">{row.map((v,j)=><td key={j} className="p-3">{v}</td>)}</tr>):
+          <tbody>{summary?summarize(matches.map(c=>c.fields)).map((row,i)=><tr key={i} className="border-t last:bg-teal-50 last:font-bold">{row.map((v,j)=><td key={j} className="p-3 print:p-1">{v}</td>)}</tr>):
             visible.map(c=>{
               const f=c.fields;
               const overdue=!closed(c)&&c.due&&c.due<today();
@@ -162,7 +203,7 @@ function Workspace({token,grant,lock}:{token:string;grant:string;lock:(reason?:s
             })}</tbody>
         </table>
         {!summary&&!visible.length&&<p className="p-6 text-sm text-slate-600">{cases.length?"No matching cases.":"Import the DAR workbook or add a new case to start."}</p>}
-        {summary&&<p className="p-4 text-xs text-slate-600">All recorded cases. Unclassified means the vigilance category or charge type is missing or unrecognised.</p>}
+        {summary&&<p className="p-4 text-xs text-slate-600">Summary of the current selection. Unclassified means the vigilance category or charge type is missing or unrecognised.</p>}
       </div>}
     </section>
     {draft&&<CasePanel initial={draft} busy={busy} error={error} onClose={()=>{setDraft(null);setError("");}} save={row=>void sync([row])}/>}

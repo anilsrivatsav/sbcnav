@@ -5,7 +5,6 @@ import {ArrowLeft, LockKeyhole} from "lucide-react";
 import Link from "next/link";
 import {deskflowError, deskflowResponse} from "../lib/deskflow-errors";
 
-import {DeskflowDar} from "./deskflow-dar";
 import {DeskflowAnalysis} from "./deskflow-analysis";
 import {type ReviewLot} from "./deskflow-review";
 import {DeskflowUpdater,DeskflowWorkflow,type DeskflowUpdate,type LibraryStatus,type WorkflowAction} from "./deskflow-workflow";
@@ -21,7 +20,6 @@ const LOCAL="/api/deskflow";
 const TOKEN_KEY="sbcnav-deskflow-token";
 const EMPTY_LOTS:Lot[]=[];
 export function Deskflow(){
-  const [dar,setDar]=useState(false);
   const [token,setToken]=useState("");
   const [password,setPassword]=useState("");
   const [overview,setOverview]=useState<Overview|null>(null);
@@ -32,7 +30,7 @@ export function Deskflow(){
   const [overviewError,setOverviewError]=useState("");
   const [softwareError,setSoftwareError]=useState("");
   const [softwareUpdate,setSoftwareUpdate]=useState<SoftwareUpdate|null>(null);
-  useEffect(()=>{setDar(new URLSearchParams(location.search).get("workspace")==="dar");setToken(sessionStorage.getItem(TOKEN_KEY)||"");},[]);
+  useEffect(()=>{setToken(sessionStorage.getItem(TOKEN_KEY)||"");},[]);
   const fetchOverview=useCallback(async(accessToken:string)=>{
     const response=await fetch(`${LOCAL}/overview`,{headers:{Authorization:`Bearer ${accessToken}`},cache:"no-store",signal:AbortSignal.timeout(18000)});
     if(response.status===401){sessionStorage.removeItem(TOKEN_KEY);setToken("");setOverview(null);setError("Session expired. Unlock Deskflow again.");throw Error("Session expired. Unlock Deskflow again.");}
@@ -69,8 +67,8 @@ export function Deskflow(){
   const working=busy||!overview?.desktop_connected||overview?.progress.busy||updateBusy;
   return <main className="min-h-screen bg-slate-50 px-4 py-6 text-slate-900 sm:px-8">
     <div className="mx-auto max-w-7xl">
-      <header className="mb-5 flex flex-wrap items-center justify-between gap-4"><div className="flex items-center gap-3"><Link href="/" aria-label="Back to SBCNAV" className="rounded-lg border border-slate-200 bg-white p-2"><ArrowLeft size={18}/></Link><h1 className="text-2xl font-bold">Deskflow</h1></div>{token&&<nav aria-label="DeskFlow workspace" className="flex gap-1 rounded-xl border border-slate-200 bg-white p-1">{["Auctions","DAR"].map((name,i)=><button key={name} aria-pressed={dar===Boolean(i)} className="rounded-lg px-4 py-2 text-sm font-semibold aria-pressed:bg-emerald-700 aria-pressed:text-white" onClick={()=>{setDar(Boolean(i));history.replaceState(null,"",i?"/deskflow?workspace=dar":"/deskflow");}}>{name}</button>)}</nav>}{token&&<button onClick={()=>{sessionStorage.removeItem(TOKEN_KEY);setToken("");setOverview(null);}} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">Lock</button>}</header>
-      {!token?<form onSubmit={unlock} className="mx-auto mt-16 max-w-sm rounded-xl border border-slate-200 bg-white p-6"><LockKeyhole className="mb-3 text-emerald-700" size={24}/><h2 className="text-lg font-semibold">Unlock Deskflow</h2><label htmlFor="deskflow-password" className="mt-5 block text-sm">Password</label><input id="deskflow-password" type="password" autoFocus required value={password} onChange={e=>setPassword(e.target.value)} className="mt-2 w-full rounded-lg border border-slate-300 px-3 py-2"/><button disabled={busy} className="mt-4 w-full rounded-lg bg-emerald-700 px-4 py-2 font-semibold text-white disabled:opacity-50">Unlock</button>{error&&<p role="alert" className="mt-3 text-sm text-red-700">{error}</p>}</form>:dar?<DeskflowDar token={token}/>:<div className="space-y-4">
+      <header className="mb-5 flex items-center justify-between gap-4"><div className="flex items-center gap-3"><Link href="/" aria-label="Back to SBCNAV" className="rounded-lg border border-slate-200 bg-white p-2"><ArrowLeft size={18}/></Link><h1 className="text-2xl font-bold">Deskflow</h1></div>{token&&<button onClick={()=>{sessionStorage.removeItem(TOKEN_KEY);setToken("");setOverview(null);}} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">Lock</button>}</header>
+      {!token?<form onSubmit={unlock} className="mx-auto mt-16 max-w-sm rounded-xl border border-slate-200 bg-white p-6"><LockKeyhole className="mb-3 text-emerald-700" size={24}/><h2 className="text-lg font-semibold">Unlock Deskflow</h2><label htmlFor="deskflow-password" className="mt-5 block text-sm">Password</label><input id="deskflow-password" type="password" autoFocus required value={password} onChange={e=>setPassword(e.target.value)} className="mt-2 w-full rounded-lg border border-slate-300 px-3 py-2"/><button disabled={busy} className="mt-4 w-full rounded-lg bg-emerald-700 px-4 py-2 font-semibold text-white disabled:opacity-50">Unlock</button>{error&&<p role="alert" className="mt-3 text-sm text-red-700">{error}</p>}</form>:<div className="space-y-4">
         <DeskflowUpdater workflow={overview?.progress.workflow} progress={overview?.progress} archive={overview?.archive_sync}
           working={Boolean(working)} queued={Boolean(queued)} start={()=>void collect("sync-workbooks")}/>
         <DeskflowAnalysis packed={overview?.analysis_library} lots={overview?.lots||EMPTY_LOTS} reviewFilter={reviewFilter} token={token}

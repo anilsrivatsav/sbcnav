@@ -1,5 +1,4 @@
-"""DAR routes require the parent DeskFlow session plus a short-lived second grant."""
-import base64
+"""Independent, password-protected DAR register."""
 import hashlib
 import hmac
 import json
@@ -17,7 +16,7 @@ from sqlalchemy.exc import IntegrityError
 from database import SessionLocal
 from models import DarRegister, DarSession
 
-router = APIRouter()
+router = APIRouter(prefix="/api/dar", tags=["DAR"])
 _attempts = []
 _guard = threading.Lock()
 
@@ -30,13 +29,13 @@ def _config():
         raise HTTPException(503, "DAR access is not configured.") from None
 
 
-def _digest(authorization, grant):
+def _digest(grant):
     _, verifier, _ = _config()
-    return hmac.digest(verifier, (authorization + ":" + grant).encode(), "sha256").hex()
+    return hmac.digest(verifier, grant.encode(), "sha256").hex()
 
 
-@router.post("/dar-unlock")
-def unlock(response: Response, payload: dict = Body(...), authorization: str = Header()):
+@router.post("/unlock")
+def unlock(response: Response, payload: dict = Body(...)):
     response.headers["Cache-Control"] = "no-store"
     salt, verifier, _ = _config()
     password = payload.get("password")
@@ -52,26 +51,23 @@ def unlock(response: Response, payload: dict = Body(...), authorization: str = H
         if not hmac.compare_digest(supplied, verifier):
             raise HTTPException(403, "Incorrect DAR password.")
         _attempts.pop()
-    # Parent router has verified the signature and expiration.
-    encoded = authorization.split(".")[1]
-    parent_expiry = json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)))["exp"]
-    expires = min(int(time.time()) + 900, parent_expiry)
+    expires = int(time.time()) + 900
     grant = secrets.token_urlsafe(32)
     with SessionLocal.begin() as db:
         db.execute(delete(DarSession).where(DarSession.expires <= int(time.time())))
-        db.add(DarSession(digest=_digest(authorization, grant), expires=expires))
+        db.add(DarSession(digest=_digest(grant), expires=expires))
     return {"grant": grant, "expires": expires}
 
 
-@router.post("/dar-lock")
-def lock(authorization: str = Header(), x_dar_token: str = Header("")):
+@router.post("/lock")
+def lock(x_dar_token: str = Header("")):
     with SessionLocal.begin() as db:
-        db.execute(delete(DarSession).where(DarSession.digest == _digest(authorization, x_dar_token)))
+        db.execute(delete(DarSession).where(DarSession.digest == _digest(x_dar_token)))
     return {"locked": True}
 
 
-def _load(db, authorization, grant):
-    access = db.get(DarSession, _digest(authorization, grant))
+def _load(db, grant):
+    access = db.get(DarSession, _digest(grant))
     if not access or access.expires <= time.time():
         raise HTTPException(403, "Unlock DAR again.")
     record = db.get(DarRegister, 1)
@@ -84,11 +80,11 @@ def _load(db, authorization, grant):
     return {"version": record.version, "cases": cases}
 
 
-@router.get("/dar-cases")
-def register(response: Response, authorization: str = Header(), x_dar_token: str = Header("")):
+@router.get("/cases")
+def register(response: Response, x_dar_token: str = Header("")):
     response.headers["Cache-Control"] = "no-store"
     with SessionLocal() as db:
-        return _load(db, authorization, x_dar_token)
+        return _load(db, x_dar_token)
 
 
 def _case(item, previous=None):
@@ -119,11 +115,11 @@ def _conflict():
     raise HTTPException(409, "Register changed. Reload DAR before saving.")
 
 
-@router.post("/dar-cases")
-def save(response: Response, payload: dict = Body(...), authorization: str = Header(), x_dar_token: str = Header("")):
+@router.post("/cases")
+def save(response: Response, payload: dict = Body(...), x_dar_token: str = Header("")):
     response.headers["Cache-Control"] = "no-store"
     with SessionLocal.begin() as db:
-        data = _load(db, authorization, x_dar_token)
+        data = _load(db, x_dar_token)
         version, cases = data["version"], data["cases"]
         if payload.get("version") != version:
             _conflict()

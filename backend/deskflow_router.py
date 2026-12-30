@@ -15,7 +15,6 @@ from starlette.concurrency import run_in_threadpool
 from sqlalchemy import select
 
 from database import SessionLocal
-from dar_router import router as dar_router
 from auction_lot_review import _at, _identity, _schedule, _unique, list_lots, record_lots
 from mcdo.auth import administrator
 from models import DeskflowRelay, DeskflowWorkbookArchive
@@ -231,9 +230,6 @@ def _desktop_connected(row):
     return bool(row and row.last_seen_at and (
         datetime.now(timezone.utc) - row.last_seen_at.replace(tzinfo=row.last_seen_at.tzinfo or timezone.utc)
     ).total_seconds() < 30)
-
-
-router.include_router(dar_router, dependencies=[Depends(_browser)])
 
 
 @router.post('/{action}', dependencies=[Depends(_browser)])

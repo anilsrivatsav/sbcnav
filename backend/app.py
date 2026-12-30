@@ -64,6 +64,7 @@ from publicity_router import router as publicity_router
 from mcdo_router import router as mcdo_router
 from mcdo_monthly_router import router as mcdo_monthly_router
 from deskflow_router import router as deskflow_router
+from dar_router import router as dar_router
 from mcdo_router import configure_cache_invalidator
 from services import (
     audit_fields,
@@ -261,6 +262,7 @@ app.include_router(publicity_router)
 app.include_router(mcdo_router)
 app.include_router(mcdo_monthly_router)
 app.include_router(deskflow_router)
+app.include_router(dar_router)
 configure_cache_invalidator(_invalidate_bootstrap_cache)
 app.add_middleware(
     CORSMiddleware,
