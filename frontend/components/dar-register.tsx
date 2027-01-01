@@ -8,7 +8,7 @@ async function darResponse<T>(response:Response, fallback:string):Promise<T>{
   if(!response.ok||!data)throw Error(typeof data?.detail==="string"?data.detail:typeof data?.message==="string"?data.message:fallback);
   return data;
 }
-import {blank, closed, labels, parseRegister, statuses, summarize, today, type DarCase, type Register} from "../lib/dar";
+import {newCaseFields, sources, blank, closed, labels, parseRegister, statuses, summarize, today, type DarCase, type Register} from "../lib/dar";
 
 const button = "rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold hover:bg-slate-100 disabled:opacity-50";
 const primary = "rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50";
@@ -70,7 +70,7 @@ export function DarRegister() {
     } catch(e){setError(message(e));} finally{setBusy(false);}
   }
   if(access)return <Workspace grant={access.grant} lock={lock}/>;
-  return <form onSubmit={unlock} className={panel+" mx-auto mt-10 max-w-md space-y-5 overflow-hidden p-7 shadow-sm"}>
+  return <form method="post" onSubmit={unlock} className={panel+" mx-auto mt-10 max-w-md space-y-5 overflow-hidden p-7 shadow-sm"}>
     <div className="-mx-7 -mt-7 flex items-center gap-4 bg-[#10293a] px-7 py-6 text-white">
       <LockKeyhole className="text-teal-300" size={26}/><div><div className="text-xs font-semibold uppercase tracking-widest text-teal-200">SBC Division</div><h1 className="text-xl font-bold">DAR case register</h1></div>
     </div>
@@ -163,7 +163,7 @@ function Workspace({grant,lock}:{grant:string;lock:(reason?:string)=>void}){
               <input type="file" accept=".xlsx" disabled={!data||busy} className="absolute inset-0 w-full cursor-pointer opacity-0"
                 onChange={e=>{const file=e.target.files?.[0];e.target.value="";if(file)void preview(file);}}/>
             </label>
-            <button className={primary+" flex items-center gap-1"} disabled={!data||busy} onClick={()=>{setError("");setDraft(blank());}}><Plus size={16}/>New case</button>
+            <button className={primary+" flex items-center gap-1"} disabled={!data||busy} onClick={()=>{setError("");const item=blank();item.fields[2]=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Kolkata"}).format(new Date());setDraft(item);}}><Plus size={16}/>New case</button>
           </>}
         </div>
       </div>
@@ -221,34 +221,65 @@ function Workspace({grant,lock}:{grant:string;lock:(reason?:string)=>void}){
         {summary&&<p className="p-4 text-xs text-slate-600">Summary of the current selection. Unclassified means the vigilance category or charge type is missing or unrecognised.</p>}
       </div>}
     </section>
-    {draft&&<CasePanel initial={draft} busy={busy} error={error} onClose={()=>{setDraft(null);setError("");}} save={row=>void sync([row])}/>}
+    {draft&&<CasePanel cases={cases} initial={draft} busy={busy} error={error} onClose={()=>{setDraft(null);setError("");}} save={row=>void sync([row])}/>}
   </div>;
 }
 
-function CasePanel({initial,busy,error,onClose,save}:{initial:DarCase;busy:boolean;error:string;onClose:()=>void;save:(row:DarCase)=>void}){
+function CasePanel({cases,initial,busy,error,onClose,save}:{cases:DarCase[];initial:DarCase;busy:boolean;error:string;onClose:()=>void;save:(row:DarCase)=>void}){
   const dialog=useRef<HTMLDialogElement>(null);
   const [row,setRow]=useState(initial);
   const [editing,edit]=useState(!initial.id);
   useEffect(()=>{dialog.current?.showModal();},[]);
-  const fields=row.fields;
-  const order=[5,6,7,9,8,10,0,1,2,3,4,11,12,13,14,15,16,17,18,19,20,21,22];
+  const [stations,setStations]=useState<[string,string][]>([]);
+  const [unavailable,setUnavailable]=useState(false);
+  const [retry,setRetry]=useState(0);
+  useEffect(()=>{
+    if(!editing)return;
+    const controller=new AbortController();
+    setUnavailable(false);
+    fetch("/api/dar/stations",{signal:controller.signal})
+      .then(r=>darResponse<[string,string][]>(r,"Station directory unavailable."))
+      .then(setStations).catch(()=>{if(!controller.signal.aborted)setUnavailable(true);});
+    return ()=>controller.abort();
+  },[editing,retry]);
+  const names=new Map(stations);
+  const sourceOptions=Array.from(new Set([...sources,...cases.map(c=>c.fields[1]).filter(Boolean)])).sort();
+  const fields=row.id?row.fields:newCaseFields(row.fields,cases);
+  const order=[5,0,2,1,6,7,9,8,3,4,10,11,12,13,14,15,16,17,18,19,20,21,22];
   return <dialog ref={dialog} aria-label="DAR case details" onCancel={e=>{e.preventDefault();if(!busy)onClose();}}
     className="fixed inset-y-0 ml-auto mr-0 h-dvh max-h-none w-full max-w-lg overflow-y-auto bg-white text-slate-900 shadow-xl backdrop:bg-slate-900/40">
-    <form autoComplete="off" onSubmit={e=>{e.preventDefault();if(editing&&!busy)save(row);}}>
+    <form autoComplete="off" onSubmit={e=>{e.preventDefault();if(editing&&!busy&&fields[5])save({...row,fields});}}>
       <div className="sticky top-0 flex items-center justify-between border-b bg-white p-5">
         <h2 className="text-lg font-bold">{initial.id?initial.fields[5]:"New DAR case"}</h2>
         <button type="button" disabled={busy} aria-label="Close case" onClick={onClose}><X/></button>
       </div>
       <div className="grid gap-4 p-5 sm:grid-cols-2">
         {order.map(i=>{
-          const options=i===3?["VIG","Non Vig"]:i===4?["Major","Minor"]:null;
-          const required=[5,6].includes(i)||(!row.id&&[3,4,19].includes(i));
+          const options=i===1?sourceOptions:i===9?Array.from(names.keys()):i===3?["VIG","Non Vig"]:i===4?["Major","Minor"]:null;
+          const required=i===6||(!row.id&&[1,2,3,4,9,19].includes(i));
           const change=(v:string)=>setRow({...row,fields:fields.map((f,j)=>i===j?v:f)});
+          if(editing&&(i===3||i===4)){
+            const choices=Array.from(new Set([...options,initial.fields[i]])).filter(Boolean);
+            return <fieldset key={i} disabled={busy} className="min-w-0">
+              <legend className="mb-1 text-xs text-slate-500">{labels[i]}{required?" *":""}</legend>
+              <div className="flex flex-wrap gap-2">
+                {choices.map(v=><label key={v} className="cursor-pointer">
+                  <input type="radio" name={"dar-"+i} className="peer sr-only" value={v} checked={fields[i]===v} required={required} onChange={()=>change(v)}/>
+                  <span className="inline-flex min-h-10 items-center rounded-full border border-slate-300 bg-white px-5 text-sm font-semibold text-slate-700 hover:border-teal-600 peer-checked:border-teal-700 peer-checked:bg-teal-700 peer-checked:text-white peer-focus-visible:ring-2 peer-focus-visible:ring-teal-500 peer-focus-visible:ring-offset-2">{v}</span>
+                </label>)}
+              </div>
+            </fieldset>;
+          }
           const props={className:input+" w-full",value:fields[i],required,disabled:busy};
           return <label key={i} className={[11,19,20].includes(i)?"sm:col-span-2":""}>
             <span className="mb-1 block text-xs text-slate-500">{labels[i]}{editing&&required?" *":""}</span>
             {!editing||i===22?<span className="block whitespace-pre-wrap break-words text-sm font-medium">{fields[i]||"—"}</span>:
-              options?<select {...props} onChange={e=>change(e.target.value)}><option value="">Select…</option>{Array.from(new Set([...options,fields[i]])).filter(Boolean).map(v=><option key={v}>{v}</option>)}</select>:
+              i===5||i===0?<input {...props} readOnly className={input+" w-full bg-slate-50 font-semibold text-teal-900"} placeholder={i===5?"Enter employee and charge type":"Automatic"}/>:
+              i===2&&!row.id?<input {...props} type="date" value={fields[i].split("/").reverse().join("-")} onChange={e=>change(e.target.value.split("-").reverse().join("/"))}/>:
+              options?<><select {...props} disabled={busy||(i===9&&!stations.length)} onChange={e=>change(e.target.value)}>
+                <option value="">{i===9&&!stations.length?(unavailable?"Stations unavailable":"Loading stations…"):"Select…"}</option>
+                {Array.from(new Set([...options,fields[i]])).filter(Boolean).map(v=><option key={v} value={v}>{i===9&&names.get(v)?v+" — "+names.get(v):v}</option>)}
+              </select>{i===9&&unavailable&&<button type="button" className="text-sm font-semibold text-teal-800 underline" onClick={()=>setRetry(retry+1)}>Retry loading stations</button>}</>:
               [11,20].includes(i)?<textarea {...props} rows={3} onChange={e=>change(e.target.value)}/>:
               <input {...props} list={i===19?"dar-status":undefined} onChange={e=>change(e.target.value)}/>}
           </label>;
@@ -262,7 +293,7 @@ function CasePanel({initial,busy,error,onClose,save}:{initial:DarCase;busy:boole
       </div>
       <div className="sticky bottom-0 border-t bg-white p-4">
         {error&&<p role="alert" className="mb-2 text-sm text-red-700">{error}</p>}
-        {editing?<button key="save" disabled={busy} className={primary}>Save case</button>:
+        {editing?<button key="save" disabled={busy||(!row.id&&(!stations.length||!fields[5]))} className={primary}>Save case</button>:
           <button key="edit" type="button" className={primary} onClick={()=>edit(true)}>Edit case</button>}
       </div>
     </form>

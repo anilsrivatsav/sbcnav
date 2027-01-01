@@ -66,3 +66,20 @@ export function today() {
   const now = new Date();
   return new Date(+now - now.getTimezoneOffset()*60000).toISOString().slice(0,10);
 }
+
+export const sources = ["AGM Inspection", "Rail Madad", "Refunds", "Report"];
+
+export function newCaseFields(fields:string[], cases:DarCase[]) {
+  const result = [...fields];
+  const year = result[2].match(/(\d{4})$/)?.[1];
+  let last = 0;
+  for (const item of cases) {
+    const match = item.fields[5].match(/^(?:No\.\s*B\/C\.415\/DAR\/)?(\d+)\/(\d{4})(?:\/|$)/i);
+    if (match && match[2] === year) last = Math.max(last, Number(match[1]));
+  }
+  const serial = String(last+1).padStart(2,"0");
+  const initials = fields[6].match(/[\p{L}\p{M}]+/gu)?.map(part=>Array.from(part)[0]).join("").toUpperCase();
+  result[0] = year ? serial : "";
+  result[5] = year && initials && fields[4] ? `No.B/C.415/DAR/${serial}/${year}/${initials}/${fields[4]}` : "";
+  return result;
+}
