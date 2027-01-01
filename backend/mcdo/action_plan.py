@@ -1,5 +1,6 @@
 """Generate the monthly SBC Action Plan from reviewed IREPS evidence."""
 from collections import Counter
+from copy import deepcopy
 from datetime import date, timedelta
 from decimal import Decimal
 from io import BytesIO
@@ -134,14 +135,44 @@ def export(period, data=None):
         for column, value in enumerate(summary if data else ['Pending verification', '', '', '', ''], 2):
             write(1, 3, column, value)
 
-        detail_rows = {
-            2: [f'{a.reference} – {a.description}' for a in awards],
-            4: [f'{a.reference} – issued {a.issued:%d-%m-%Y}, starts {a.commencement or "pending"}, {a.duration}' for a in awards],
-            6: [f'{a.reference} – Rs. {money(a.annual)} annual LF, Rs. {money(a.total)} total' for a in awards],
-            8: [f'{a.reference} – {a.policy}, {a.head}' for a in awards],
-        }
-        for row, values in detail_rows.items():
-            write(2, row, 1, ' • '.join(values) or ('Pending IREPS verification' if draft else 'Nil'))
+        def award_cell(row):
+            return tables[2].findall(W+'tr')[row].findall(W+'tc')[1]
+
+        message = 'Pending IREPS verification' if draft else 'Nil'
+        description_cell = award_cell(2)
+        paragraphs = description_cell.findall(W+'p')
+        paragraph_template = deepcopy(paragraphs[0])
+        for paragraph in paragraphs:
+            description_cell.remove(paragraph)
+        for description in [f'{a.reference} – {a.description}' for a in awards] or [message]:
+            paragraph = deepcopy(paragraph_template)
+            replace(paragraph, description)
+            description_cell.append(paragraph)
+
+        def award_table(row, headers, values):
+            table = award_cell(row).find(W+'tbl')
+            rows = table.findall(W+'tr')
+            exemplar = deepcopy(rows[0])
+            if len(exemplar.findall(W+'tc')) != len(headers):
+                raise ValueError('The Action Plan award table has changed.')
+            for previous in rows:
+                table.remove(previous)
+            for fields in [headers, *(values or [(message, '', '', '')])]:
+                current = deepcopy(exemplar)
+                for target_cell, field in zip(current.findall(W+'tc'), fields):
+                    replace(target_cell, field)
+                table.append(current)
+
+        award_table(4, ('IREPS reference', 'Award date', 'Commencement', 'Term'), [
+            (a.reference, a.issued.strftime('%d-%m-%Y'),
+             a.commencement.strftime('%d-%m-%Y') if a.commencement else 'Pending', a.duration)
+            for a in awards
+        ])
+        award_table(6, ('IREPS reference', 'Annual LF (Rs.)', 'Contract value (Rs.)', 'Head'), [
+            (a.reference, money(a.annual), money(a.total), a.head.removeprefix('Z-'))
+            for a in awards
+        ])
+        write(2, 8, 1, ', '.join(f'{k[0]} ({k[1]})' for k in sorted(groups)) or message)
         write(3, 2, 1, data.manual_awards if data else '')
         write(4, 1, 1, data.consultant_progress if data else '')
         write(5, 1, 1, data.nfr_measures if data else '')
