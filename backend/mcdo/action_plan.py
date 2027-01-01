@@ -157,8 +157,15 @@ def export(period, data=None):
                 raise ValueError('The Action Plan award table has changed.')
             for previous in rows:
                 table.remove(previous)
-            for fields in [headers, *(values or [(message, '', '', '')])]:
+            for index, fields in enumerate([headers, *(values or [(message, '', '', '')])]):
                 current = deepcopy(exemplar)
+                if index == 0:
+                    properties = current.find(W+'trPr')
+                    if properties is None:
+                        properties = etree.Element(W+'trPr')
+                        current.insert(0, properties)
+                    if properties.find(W+'tblHeader') is None:
+                        etree.SubElement(properties, W+'tblHeader')
                 for target_cell, field in zip(current.findall(W+'tc'), fields):
                     replace(target_cell, field)
                 table.append(current)
@@ -176,6 +183,10 @@ def export(period, data=None):
         write(3, 2, 1, data.manual_awards if data else '')
         write(4, 1, 1, data.consultant_progress if data else '')
         write(5, 1, 1, data.nfr_measures if data else '')
+        measures = tables[5].findall(W+'tr')[1].findall(W+'tc')[1].find(W+'tbl')
+        if measures is not None and not (data and data.nfr_measures):
+            for empty in measures.findall(W+'tr')[2:]:
+                measures.remove(empty)
         xml = etree.tostring(root, encoding='UTF-8')
         # Some prefixes occur only in mc:Ignorable and must remain declared.
         opening, separator, rest = xml.partition(b'>')
