@@ -180,13 +180,14 @@ def export(period, data=None):
             for a in awards
         ])
         write(2, 8, 1, ', '.join(f'{k[0]} ({k[1]})' for k in sorted(groups)) or message)
-        write(3, 2, 1, data.manual_awards if data else '')
-        write(4, 1, 1, data.consultant_progress if data else '')
-        write(5, 1, 1, data.nfr_measures if data else '')
-        measures = tables[5].findall(W+'tr')[1].findall(W+'tc')[1].find(W+'tbl')
-        if measures is not None and not (data and data.nfr_measures):
-            for empty in measures.findall(W+'tr')[2:]:
-                measures.remove(empty)
+        if data and data.manual_awards:
+            write(3, 2, 1, data.manual_awards)
+        if data and data.consultant_progress:
+            write(4, 1, 1, data.consultant_progress)
+        if data and data.nfr_measures:
+            note_cell = tables[5].findall(W+'tr')[1].findall(W+'tc')[1]
+            paragraph = etree.SubElement(note_cell, W+'p')
+            replace(paragraph, data.nfr_measures)
         xml = etree.tostring(root, encoding='UTF-8')
         # Some prefixes occur only in mc:Ignorable and must remain declared.
         opening, separator, rest = xml.partition(b'>')
