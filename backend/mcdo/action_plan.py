@@ -6,7 +6,7 @@ from io import BytesIO
 from pathlib import Path
 from zipfile import ZipFile
 
-from lxml import etree
+from xml.etree import ElementTree as etree
 from pydantic import BaseModel, ConfigDict, Field
 
 TEMPLATE = Path(__file__).with_name('templates') / 'swr_action_plan.docx'
@@ -93,7 +93,11 @@ def export(period, data=None):
     filename = f'SBC_Action_Plan_{issue:%Y_%m}{suffix}.docx'
     output = BytesIO()
     with ZipFile(TEMPLATE) as source, ZipFile(output, 'w') as target:
-        root = etree.fromstring(source.read('word/document.xml'))
+        original = source.read('word/document.xml')
+        namespaces = dict(event for _, event in etree.iterparse(BytesIO(original), events=['start-ns']))
+        for prefix, uri in namespaces.items():
+            etree.register_namespace(prefix, uri)
+        root = etree.fromstring(original)
         body = root.find(W + 'body')
         tables = body.findall(W + 'tbl')
 
@@ -141,8 +145,13 @@ def export(period, data=None):
         write(3, 2, 1, data.manual_awards if data else '')
         write(4, 1, 1, data.consultant_progress if data else '')
         write(5, 1, 1, data.nfr_measures if data else '')
+        xml = etree.tostring(root, encoding='UTF-8')
+        # Some prefixes occur only in mc:Ignorable and must remain declared.
+        opening, separator, rest = xml.partition(b'>')
+        for prefix, uri in namespaces.items():
+            if prefix and b' xmlns:' + prefix.encode() + b'=' not in opening:
+                opening += f' xmlns:{prefix}="{uri}"'.encode()
         for entry in source.infolist():
-            content = (etree.tostring(root, encoding='UTF-8', xml_declaration=True, standalone=True)
-                       if entry.filename == 'word/document.xml' else source.read(entry))
+            content = opening + separator + rest if entry.filename == 'word/document.xml' else source.read(entry)
             target.writestr(entry, content)
     return filename, output.getvalue()
