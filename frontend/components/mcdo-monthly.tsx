@@ -10,7 +10,7 @@ type Configuration={annual_target_crore:string|null;target_source:string;earning
 type Version={id:string;version:number;filename:string;created_at:string};
 type Monthly={period:string;month_name:string;status:string;issues:string[];pending:string[];versions:Version[]};
 type Overview={years:string[];selected_year:string;months:Monthly[]};
-type Report=Monthly&{origin?:string;notes?:string[];revision:number;configuration:Configuration;fingerprint:string;asset_categories:string[];earnings:Record<string,string|null>;policies_crore:Record<string,string>;row_count:number;source:{filename:string;imported_at:string}|null};
+type Report=Monthly&{action_plan?:{issue_month:string;verified:boolean};origin?:string;notes?:string[];revision:number;configuration:Configuration;fingerprint:string;asset_categories:string[];earnings:Record<string,string|null>;policies_crore:Record<string,string>;row_count:number;source:{filename:string;imported_at:string}|null};
 type FileHandle={createWritable:()=>Promise<{write:(blob:Blob)=>Promise<void>;close:()=>Promise<void>}>};
 type Directory={name:string;getFileHandle:(name:string,options?:{create:boolean})=>Promise<FileHandle>;queryPermission:(options:{mode:string})=>Promise<string>;requestPermission:(options:{mode:string})=>Promise<string>};
 const blank:Configuration={annual_target_crore:null,target_source:"",earnings_complete:false,earnings_checked_through:null,earnings_note:"",asset_position_date:null,asset_source:"",assets:{},assets_verified:false};
@@ -132,7 +132,7 @@ export function McdoMonthly({refreshKey=""}:{refreshKey?:string}){
     }catch(e){setError(e instanceof Error?e.message:"Could not save the report.");}finally{setBusy(false);}
   }
   const saved=report?.status==="Ready to Download"&&!dirty;
-  return <McdoWorkspace icon={FileSpreadsheet} accent="indigo" title="Monthly report" detail="SBC Division · Excel reports by month">
+  return <McdoWorkspace icon={FileSpreadsheet} accent="indigo" title="Monthly report" detail="SBC Division · Monthly Excel and Action Plan Word">
     <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-3 sm:grid-cols-[minmax(0,.65fr)_minmax(0,1.35fr)_auto]">
       <label className="grid gap-1 text-xs font-bold">Financial year<select className={input} value={year||overview?.selected_year||""} disabled={busy} onChange={e=>{setYear(e.target.value);setMessage("");}}>{overview?.years.map(y=><option key={y}>{y}</option>)}</select></label>
       <label className="col-span-2 row-start-2 grid min-w-0 gap-1 text-xs font-bold sm:col-span-1 sm:row-start-auto">Month<select className={input} value={period} disabled={busy} onChange={e=>{setPeriod(e.target.value);setMessage("");}}>{overview?.months.map(m=><option key={m.period} value={m.period}>{m.month_name} {m.period.slice(0,4)} · {m.status}</option>)}</select></label>
@@ -164,6 +164,11 @@ export function McdoMonthly({refreshKey=""}:{refreshKey?:string}){
           <Button onClick={download} disabled={busy||!selectedVersion}><Download size={15}/>Download MCDO Excel</Button>
           {report.versions.length>1&&<label className="grid gap-1 text-xs font-bold">Saved version<select className={input} value={selectedVersion} onChange={e=>setSelectedVersion(e.target.value)} disabled={busy}>{report.versions.map(v=><option key={v.id} value={v.id}>Version {v.version}</option>)}</select></label>}
         </div>
+        {report.action_plan&&<div className="mt-4 border-t border-line pt-3">
+          <h4 className="text-sm font-bold">Action Plan for {report.action_plan.issue_month}</h4>
+          <p className="my-2 text-xs text-muted">Reporting period {report.month_name} {period.slice(0,4)} · {report.action_plan.verified?"Verified":"Draft pending IREPS verification"}</p>
+          <a className="focus-ring inline-flex items-center gap-2 rounded-lg border border-line px-3 py-2 text-sm font-semibold" href={`${api}/${period}/action-plan`}><Download size={15}/>{report.action_plan.verified?"Download Action Plan Word":"Download draft Action Plan Word"}</a>
+        </div>}
         <details className="mt-3 text-xs text-muted"><summary className="focus-ring cursor-pointer font-semibold">{folder?`Download folder · ${folder.name}`:"Download location"}</summary>
           <p className="mt-2 break-words">{defaultFolder}</p>
           <div className="mt-2 flex flex-wrap gap-2">

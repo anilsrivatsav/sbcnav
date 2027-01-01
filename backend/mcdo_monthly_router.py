@@ -18,6 +18,7 @@ from mcdo.auth import administrator
 from mcdo.asset_reports import ASSET_COLUMNS, read_asset_counts
 from mcdo.monthly import ASSETS, MonthlyConfiguration, calculate, export_workbook, filename, period_dates
 from mcdo.reference import parse_reference
+from mcdo.action_plan import ActionEvidence, export as export_action, months as action_months, validate as validate_action
 
 router = APIRouter(prefix='/api/mcdo/monthly', tags=['Monthly MCDO'])
 
@@ -47,7 +48,7 @@ def report_state(session, period, rows, source):
     draft = session.get(McdoMonthlyPeriod, period)
     saved = versions(session, period)
     if saved and saved[0].snapshot.get('origin')=='supplied_reference' and draft and draft.configuration==saved[0].snapshot['configuration']:
-        return {**saved[0].snapshot, 'status':'Ready to Download','revision':draft.revision,
+        return {**{k: v for k, v in saved[0].snapshot.items() if k != 'action_plan_evidence'}, 'status':'Ready to Download','revision':draft.revision,
                 'versions':[version_info(v) for v in saved],'asset_categories':ASSETS}
     report = calculate(period, rows, source, draft.configuration if draft else {}, today())
     if saved and report['fingerprint'] == saved[0].fingerprint:
@@ -84,7 +85,13 @@ def get_month(period: str):
     checked_period(period)
     with SessionLocal() as session:
         rows, source = read_ledger(session)
-        return envelope(report_state(session, period, rows, source))
+        report = report_state(session, period, rows, source)
+        if report['versions']:
+            row = action_evidence_version(session, period)
+            _, issue, _ = action_months(period)
+            report['action_plan'] = {'issue_month': issue.strftime('%B %Y'),
+                                     'verified': row is not None}
+        return envelope(report)
 
 
 class SaveDraft(BaseModel):
@@ -239,3 +246,37 @@ def download_month(period: str, version_id: str):
                         media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
                         headers={'Content-Disposition': f'attachment; filename="{filename(row.snapshot,row.version)}"',
                                  'Cache-Control': 'no-store'})
+
+def action_evidence_version(session, period):
+    return next((row for row in versions(session, period)
+                 if 'action_plan_evidence' in row.snapshot), None)
+
+
+@router.post('/{period}/action-plan', dependencies=[Depends(administrator)])
+def save_action_evidence(period: str, evidence: ActionEvidence):
+    checked_period(period)
+    try:
+        validate_action(period, evidence, today())
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    with SessionLocal.begin() as session:
+        session.scalar(select(McdoMonthlyPeriod).where(McdoMonthlyPeriod.period == period).with_for_update())
+        saved = versions(session, period)
+        if not saved:
+            raise HTTPException(409, 'Complete the monthly MCDO Excel first.')
+        latest = saved[0]
+        latest.snapshot = {**latest.snapshot, 'action_plan_evidence': evidence.model_dump(mode='json')}
+    return envelope({'status': 'Ready to Download'})
+
+
+@router.get('/{period}/action-plan')
+def download_action_plan(period: str):
+    checked_period(period)
+    with SessionLocal() as session:
+        if not versions(session, period):
+            raise HTTPException(404, 'Complete the monthly MCDO Excel first.')
+        row = action_evidence_version(session, period)
+        data = ActionEvidence.model_validate(row.snapshot['action_plan_evidence']) if row else None
+        name, content = export_action(period, data)
+    return Response(content, media_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                    headers={'Content-Disposition': f'attachment; filename="{name}"', 'Cache-Control': 'no-store'})
