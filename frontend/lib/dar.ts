@@ -83,3 +83,11 @@ export function newCaseFields(fields:string[], cases:DarCase[]) {
   result[5] = year && initials && fields[4] ? `No.B/C.415/DAR/${serial}/${year}/${initials}/${fields[4]}` : "";
   return result;
 }
+
+// The workbook only records an authority for these two combinations.
+export const designations = ["CCC","CCS","CCCTS","CCTC","CIR-I","CIR-II","CMI","CRS","CS-II","CTI","Dy.CTI","RS-I","Sr.CCTC","Sr.Clerk"];
+export function workbookAuthority(designation:string, charge:string) {
+  if (designation==="CCTC" && charge==="Minor") return "ACM";
+  if (designation==="CCS" && charge==="Major") return "Sr.DCM";
+  return "";
+}

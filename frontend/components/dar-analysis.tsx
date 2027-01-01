@@ -2,7 +2,7 @@ import {type DarCase, closed, today} from "../lib/dar";
 import {ArrowUpRight, CircleCheck, CircleDashed, Files, Timer} from "lucide-react";
 
 export const missing="Not recorded";
-export const dimensionNames:Record<number,string>={3:"Vigilance",4:"Charge type",9:"Station",19:"Status",8:"Office / unit",13:"Authority",16:"Inquiry officer",1:"Source"};
+export const dimensionNames:Record<number,string>={7:"Designation",3:"Vigilance",4:"Charge type",9:"Station",19:"Status",8:"Office / unit",13:"Authority",16:"Inquiry officer",1:"Source"};
 export const value=(r:DarCase,i:number)=>r.fields[i]?.trim()||missing;
 export function counts(rows:DarCase[],i:number){
   const grouped=new Map<string,number>();

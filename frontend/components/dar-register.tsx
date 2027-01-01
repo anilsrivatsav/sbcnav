@@ -8,7 +8,7 @@ async function darResponse<T>(response:Response, fallback:string):Promise<T>{
   if(!response.ok||!data)throw Error(typeof data?.detail==="string"?data.detail:typeof data?.message==="string"?data.message:fallback);
   return data;
 }
-import {newCaseFields, sources, blank, closed, labels, parseRegister, statuses, summarize, today, type DarCase, type Register} from "../lib/dar";
+import {designations, workbookAuthority, newCaseFields, sources, blank, closed, labels, parseRegister, statuses, summarize, today, type DarCase, type Register} from "../lib/dar";
 
 const button = "rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold hover:bg-slate-100 disabled:opacity-50";
 const primary = "rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50";
@@ -127,6 +127,14 @@ function Workspace({grant,lock}:{grant:string;lock:(reason?:string)=>void}){
     const key=(c:DarCase)=>sort==="Due date"?c.due||"9999":c.fields[sort==="Employee"?6:sort==="Station"?9:5];
     return key(a).localeCompare(key(b),"en",{numeric:true});
   });
+  async function download(format:"PDF"|"Excel"){
+    setBusy(true);setError("");
+    try{
+      const {exportRegister}=await import("../lib/dar-export");
+      await exportRegister(format,visible,sections[page],summaryHeaders);
+    }catch{setError("Could not generate the "+format+" download. Please try again.");}
+    finally{setBusy(false);}
+  }
   const summary=page===5;
   const icons=[LayoutDashboard,Files,Timer,CircleCheck,CircleDashed,Table2];
   const active=[...Object.entries(filters).filter(([,v])=>v).map(([k,v])=>dimensionNames[+k]+" · "+v),due,query,review?"Penalty advice dated, status missing":""].filter(Boolean);
@@ -157,6 +165,7 @@ function Workspace({grant,lock}:{grant:string;lock:(reason?:string)=>void}){
         <div><h2 className="text-2xl font-bold tracking-tight">{sections[page]}</h2>
           {data&&<p className="mt-1 text-sm text-slate-500">{visible.length} of {cases.length} cases · DAR register</p>}</div>
         <div className="flex flex-wrap gap-2 print:hidden">
+          {(["PDF","Excel"] as const).map(format=><button key={format} className={button+" text-teal-800"} disabled={busy||!visible.length} onClick={()=>void download(format)}>Download {format}</button>)}
           <button className={button} disabled={busy} onClick={()=>void sync()}>Reload</button>
           {summary?<button className={button} onClick={()=>window.print()}>Print summary</button>:<>
             <label className={button+" relative cursor-pointer focus-within:ring-2"}>Import workbook
@@ -182,7 +191,7 @@ function Workspace({grant,lock}:{grant:string;lock:(reason?:string)=>void}){
         </div>
         <div className="grid grid-cols-2 gap-2 xl:grid-cols-4">
           {[4,3,9,19].map(dropdown)}
-          {more&&<>{[8,13,16,1].map(dropdown)}
+          {more&&<>{[7,8,13,16,1].map(dropdown)}
             <select className={input} aria-label="Due date filter" value={due} onChange={e=>setDue(e.target.value)}>
               <option value="">Due date · All</option>{["Overdue","Due today","Upcoming","No due date","Closed"].map(d=><option key={d}>{d}</option>)}
             </select></>}
@@ -244,8 +253,9 @@ function CasePanel({cases,initial,busy,error,onClose,save}:{cases:DarCase[];init
   },[editing,retry]);
   const names=new Map(stations);
   const sourceOptions=Array.from(new Set([...sources,...cases.map(c=>c.fields[1]).filter(Boolean)])).sort();
+  const roles=Array.from(new Set([...designations,...cases.map(c=>c.fields[7]).filter(Boolean)])).sort();
   const fields=row.id?row.fields:newCaseFields(row.fields,cases);
-  const order=[5,0,2,1,6,7,9,8,3,4,10,11,12,13,14,15,16,17,18,19,20,21,22];
+  const order=[5,0,2,1,6,7,9,8,3,4,13,10,11,12,14,15,16,17,18,19,20,21,22];
   return <dialog ref={dialog} aria-label="DAR case details" onCancel={e=>{e.preventDefault();if(!busy)onClose();}}
     className="fixed inset-y-0 ml-auto mr-0 h-dvh max-h-none w-full max-w-lg overflow-y-auto bg-white text-slate-900 shadow-xl backdrop:bg-slate-900/40">
     <form autoComplete="off" onSubmit={e=>{e.preventDefault();if(editing&&!busy&&fields[5])save({...row,fields});}}>
@@ -255,9 +265,17 @@ function CasePanel({cases,initial,busy,error,onClose,save}:{cases:DarCase[];init
       </div>
       <div className="grid gap-4 p-5 sm:grid-cols-2">
         {order.map(i=>{
-          const options=i===1?sourceOptions:i===9?Array.from(names.keys()):i===3?["VIG","Non Vig"]:i===4?["Major","Minor"]:null;
-          const required=i===6||(!row.id&&[1,2,3,4,9,19].includes(i));
-          const change=(v:string)=>setRow({...row,fields:fields.map((f,j)=>i===j?v:f)});
+          const options=i===7?roles:i===1?sourceOptions:i===9?Array.from(names.keys()):i===3?["VIG","Non Vig"]:i===4?["Major","Minor"]:null;
+          const required=i===6||(!row.id&&[1,2,3,4,7,9,19].includes(i));
+          const change=(v:string)=>{
+            const next=[...fields];
+            next[i]=v;
+            if(i===7||i===4){
+              const mapped=workbookAuthority(next[7],next[4]);
+              if(mapped||i===7||fields[13]===workbookAuthority(fields[7],fields[4]))next[13]=mapped;
+            }
+            setRow({...row,fields:next});
+          };
           if(editing&&(i===3||i===4)){
             const choices=Array.from(new Set([...options,initial.fields[i]])).filter(Boolean);
             return <fieldset key={i} disabled={busy} className="min-w-0">
@@ -274,6 +292,8 @@ function CasePanel({cases,initial,busy,error,onClose,save}:{cases:DarCase[];init
           return <label key={i} className={[11,19,20].includes(i)?"sm:col-span-2":""}>
             <span className="mb-1 block text-xs text-slate-500">{labels[i]}{editing&&required?" *":""}</span>
             {!editing||i===22?<span className="block whitespace-pre-wrap break-words text-sm font-medium">{fields[i]||"—"}</span>:
+              i===13?<><input {...props} placeholder="Enter authority" list="dar-authorities" onChange={e=>change(e.target.value)}/>
+                <small className="block mt-1 text-slate-500">{workbookAuthority(fields[7],fields[4])===fields[13]&&fields[13]?"From the DAR workbook":!fields[7]||!fields[4]?"Choose designation and charge type.":!workbookAuthority(fields[7],fields[4])?"No workbook match. Enter manually.":"Manual override"}</small></>:
               i===5||i===0?<input {...props} readOnly className={input+" w-full bg-slate-50 font-semibold text-teal-900"} placeholder={i===5?"Enter employee and charge type":"Automatic"}/>:
               i===2&&!row.id?<input {...props} type="date" value={fields[i].split("/").reverse().join("-")} onChange={e=>change(e.target.value.split("-").reverse().join("/"))}/>:
               options?<><select {...props} disabled={busy||(i===9&&!stations.length)} onChange={e=>change(e.target.value)}>
@@ -284,6 +304,7 @@ function CasePanel({cases,initial,busy,error,onClose,save}:{cases:DarCase[];init
               <input {...props} list={i===19?"dar-status":undefined} onChange={e=>change(e.target.value)}/>}
           </label>;
         })}
+        <datalist id="dar-authorities"><option value="ACM"/><option value="Sr.DCM"/></datalist>
         <datalist id="dar-status">{statuses.map(s=><option key={s} value={s}/>)}</datalist>
         <label><span className="block text-xs text-slate-500">Next action</span>{editing?<input className={input+" w-full"} value={row.action} onChange={e=>setRow({...row,action:e.target.value})}/>:row.action||"—"}</label>
         <label><span className="block text-xs text-slate-500">Due date</span>{editing?<input className={input+" w-full"} type="date" value={row.due} onChange={e=>setRow({...row,due:e.target.value})}/>:row.due||"—"}</label>
@@ -294,7 +315,7 @@ function CasePanel({cases,initial,busy,error,onClose,save}:{cases:DarCase[];init
       <div className="sticky bottom-0 border-t bg-white p-4">
         {error&&<p role="alert" className="mb-2 text-sm text-red-700">{error}</p>}
         {editing?<button key="save" disabled={busy||(!row.id&&(!stations.length||!fields[5]))} className={primary}>Save case</button>:
-          <button key="edit" type="button" className={primary} onClick={()=>edit(true)}>Edit case</button>}
+          <button key="edit" type="button" className={primary} onClick={()=>{if(!fields[13])setRow({...row,fields:fields.map((v,i)=>i===13?workbookAuthority(fields[7],fields[4]):v)});edit(true);}}>Edit case</button>}
       </div>
     </form>
   </dialog>;
