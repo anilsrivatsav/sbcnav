@@ -3,7 +3,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import server
 
 
@@ -44,6 +44,29 @@ class ControllerTests(unittest.TestCase):
         self.controller.thread.is_alive.return_value = True
         with self.assertRaisesRegex(RuntimeError, 'already running'):
             self.controller.command('start')
+
+    def test_mers_opens_browser_first_and_keeps_regular_state_on_failure(self):
+        mers = self.controller.mers
+        mers.request = Mock()
+        mers.browser = Mock()
+        self.controller.save(phase='complete', run={'run_id': 'ireps', 'state': 'complete'})
+        with patch('mcdo_mers.collect', side_effect=ValueError('MERS sign-in timed out.')):
+            mers.work()
+        self.assertTrue(mers.browser.call_args.args[1]['mers_only'])
+        mers.request.assert_not_called()
+        status = self.controller.snapshot()
+        self.assertEqual(status['phase'], 'complete')
+        self.assertEqual(status['run']['run_id'], 'ireps')
+        self.assertEqual(status['mers']['phase'], 'error')
+
+    def test_regular_update_can_start_while_mers_waits_for_sign_in(self):
+        self.controller.mers.thread = Mock()
+        self.controller.mers.thread.is_alive.return_value = True
+        self.controller.mers.save(phase='login')
+        with patch.object(server.threading, 'Thread') as thread:
+            self.controller.command('start')
+        self.assertEqual(thread.call_args.kwargs['args'], ('start',))
+        self.assertEqual(self.controller.snapshot()['mers']['phase'], 'login')
 
     def test_evidence_reader_forwards_dense_search_limit(self):
         reader = server.EvidenceReader.__new__(server.EvidenceReader)

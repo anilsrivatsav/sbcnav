@@ -76,6 +76,26 @@ class McdoTests(unittest.TestCase):
         self.assertEqual(result['last_verified_check']['new_invoices'],2)
         self.assertEqual(result['report_update']['period'],'2026-10')
 
+    def test_mers_only_applies_earnings_without_advancing_ireps_coverage(self):
+        fake = FakeSheets(self.run_fixture())
+        with self.sessions.begin() as session:
+            row = api.find_run(session, 'test')
+            row.payload = {**row.payload, 'mode': 'mers'}
+        with (
+            patch.object(api, 'Sheets', return_value=fake),
+            patch.object(api, 'import_earnings', return_value={'earnings_rows': 1}) as importer,
+            patch.object(api, 'parse_workbook'),
+            patch.object(api, 'import_sources') as master_import,
+        ):
+            api.apply_worker('test')
+        self.assertEqual(self.state(), 'complete')
+        self.assertEqual([name for name, _ in fake.calls], ['earnings'])
+        self.assertIsNone(fake.status['earnings'])
+        importer.assert_called_once()
+        master_import.assert_not_called()
+        with self.sessions() as session:
+            self.assertIsNone(api.latest_completed_ireps(session))
+
     def test_manual_edit_aborts_both_writes(self):
         grids=self.run_fixture();fake=FakeSheets(grids);fake.grids['master'][0][0]=cell('manual edit')
         with patch.object(api,'Sheets',return_value=fake),patch.object(api,'import_sources') as importer:api.apply_worker('test')

@@ -94,7 +94,7 @@ def browser(pw, config, log):
     log('Opening a normal Chrome window dedicated to this app.')
     subprocess.Popen([chrome,f'--remote-debugging-port={port}', '--remote-debugging-address=127.0.0.1',
                       f'--user-data-dir={profile}','--no-first-run', HOME,
-                      'https://accounts.google.com/'],
+                      *([] if config.get('mers_only') else ['https://accounts.google.com/'])],
                      stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     session_file.write_text(json.dumps({'port':port}))
     for _ in range(60):

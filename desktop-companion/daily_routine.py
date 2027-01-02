@@ -11,7 +11,8 @@ def tick(controller, deskflow, state_path, now=None):
     if (now.hour, now.minute) < (9, 30):
         return 'not_due'
     status = controller.snapshot()
-    if not status.get('configured') or status['busy'] or status['deskflow_busy']:
+    mers = status.get('mers') or {}
+    if not status.get('configured') or status['busy'] or status['deskflow_busy'] or (mers.get('busy') and mers.get('phase') == 'applying'):
         return 'busy'
     if status.get('phase') in ('paused', 'error', 'interrupted'):
         return 'attention'
@@ -23,9 +24,9 @@ def tick(controller, deskflow, state_path, now=None):
     if run.get('state') != 'complete' or status.get('end') != now.strftime('%d/%m/%Y'):
         if state.get('receipts_started'):
             return 'attention'
+        controller.command('start')  # This action always requests scan_mode=incremental.
         state['receipts_started'] = True
         write_state(state_path, state)
-        controller.command('start')  # This action always requests scan_mode=incremental.
         return 'receipts'
     schedules = deskflow.schedule_pdf_status()
     if any(r.get('phase') == 'ready' and r.get('checked_at', '')[:10] == day for r in schedules.values()):

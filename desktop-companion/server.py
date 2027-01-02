@@ -101,6 +101,8 @@ class Controller:
                 self.state.update(phase='interrupted', message='The computer restarted. Resume checks saved progress before continuing.')
         except (OSError, ValueError):
             pass
+        from mcdo_mers import MersUpdate
+        self.mers = MersUpdate(STATE / 'mers-state.json', self, request, app.browser, sync_playwright, app.now)
 
     def save(self, **values):
         with self.lock:
@@ -120,6 +122,7 @@ class Controller:
                     'inventory_retry': True, 'adaptive_retry': True,
                     'scan_progress': self.scan_progress,
                     'incremental_updates': True,
+                    'mers': self.mers.snapshot(),
                     'deskflow_updater_workflow': True,
                     'ireps_rp_queue': True,
                     'installer_available': installer_path(STATE) is not None}
@@ -153,6 +156,12 @@ class Controller:
             process = globals().get('software_update_process')
             if process and process.poll() is None:
                 raise RuntimeError('The desktop companion is updating. Wait for it to finish.')
+            if action in ('mers', 'mers-cancel'):
+                if not (STATE / 'operator.key').exists():
+                    raise RuntimeError('This computer needs administrator setup.')
+                return self.mers.command(action)
+            if self.mers.snapshot()['busy'] and self.mers.state.get('phase') == 'applying':
+                raise RuntimeError('MERS is verifying its sheet and Oracle update. Retry MCDO when it finishes.')
             if 'deskflow' in globals() and deskflow.thread and deskflow.thread.is_alive():
                 raise RuntimeError('Deskflow is collecting IREPS evidence. Wait for it to finish.')
             active = self.thread and self.thread.is_alive()
@@ -252,7 +261,7 @@ class Controller:
             # Never silently replace an unfinished server write.
             recent_runs = request('/runs')
             for old in recent_runs:
-                if old['state'] == 'applying':
+                if old['state'] == 'applying' and old.get('mode') != 'mers':
                     self.save(run=old)
                     self.monitor(old)
                     return
@@ -673,8 +682,8 @@ def software_update_status():
 def start_software_update():
     global software_update_process
     with controller.lock, deskflow.lock:
-        if (controller.thread and controller.thread.is_alive()) or (deskflow.thread and deskflow.thread.is_alive()):
-            raise RuntimeError('Wait for the current MCDO or Deskflow work to finish.')
+        if (controller.thread and controller.thread.is_alive()) or (deskflow.thread and deskflow.thread.is_alive()) or controller.mers.snapshot()['busy']:
+            raise RuntimeError('Wait for the current MCDO, MERS or Deskflow work to finish.')
         if software_update_running():
             raise RuntimeError('A desktop update is already running.')
         if getattr(sys, 'frozen', False):
@@ -804,7 +813,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.respond(200, deskflow.command(self.path.rsplit('/',1)[-1], data))
             except (ValueError, KeyError, TypeError, RuntimeError) as exc:
                 return self.respond(400, {'error': str(exc)})
-        if self.path not in ('/start', '/resume', '/pause', '/sync', '/inventory'):
+        if self.path not in ('/start', '/resume', '/pause', '/sync', '/inventory', '/mers', '/mers-cancel'):
             return self.respond(404, {'error': 'Not found.'})
         try:
             length = int(self.headers.get('Content-Length', '0'))

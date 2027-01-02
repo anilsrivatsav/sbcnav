@@ -9,7 +9,8 @@ import {mcdoCard,McdoIcon,McdoMetric,McdoWorkspace} from "./mcdo-cards";
 
 type Run={run_id:string;state:string;mode?:string;summary?:Record<string,number>;result?:Record<string,unknown>;warnings?:string[];overdue?:unknown[][];error?:string};
 type ScanProgress={stage:string;done:number;total:number;eta_seconds:number|null};
-type Status={configured:boolean;busy:boolean;phase:string;message:string;error?:string;start?:string;end?:string;run?:Run;logs:string[];installer_available?:boolean;inventory_retry?:boolean;adaptive_retry?:boolean;scan_progress?:ScanProgress|null};
+type MersStatus={busy:boolean;phase?:string;message?:string;error?:string;run?:Run};
+type Status={configured:boolean;busy:boolean;phase:string;message:string;error?:string;start?:string;end?:string;run?:Run;logs:string[];installer_available?:boolean;inventory_retry?:boolean;adaptive_retry?:boolean;scan_progress?:ScanProgress|null;mers?:MersStatus};
 type Summary={last_verified_check?:{through:string|null;verified_at:string;new_invoices:number}|null;report_update?:{period:string;status:string;workbook?:{id:string;filename:string};pending?:string[];issues?:string[]}|null;deadlines?:Deadlines;earnings:{latest_receipt_date:string|null;source:{row_count:number}|null}};
 const LOCAL="http://127.0.0.1:48722";
 const money=(v:number|undefined)=>v===undefined?"—":v.toLocaleString("en-IN",{style:"currency",currency:"INR",maximumFractionDigits:2});
@@ -69,8 +70,10 @@ export function Mcdo({onUpdated}:{onUpdated?:()=>void}) {
   const [status,setStatus]=useState<Status|null>(null),[summary,setSummary]=useState<Summary|null>(null);
   const [reachable,setReachable]=useState(false),[checking,setChecking]=useState(true),[sending,setSending]=useState(false);
   const [error,setError]=useState(""),[reportError,setReportError]=useState("");
+  const [mersSending,setMersSending]=useState(false),[mersError,setMersError]=useState("");
   const [downloading,setDownloading]=useState(false),[downloadMessage,setDownloadMessage]=useState("");
   const completed=useRef("");
+  const mersCompleted=useRef("");
   const onUpdatedRef=useRef(onUpdated);onUpdatedRef.current=onUpdated;
   const refreshReport=useCallback(async()=>{
     try{setSummary(await fetchJson(`${window.location.origin}/api/mcdo`));setReportError("");}
@@ -84,6 +87,9 @@ export function Mcdo({onUpdated}:{onUpdated?:()=>void}) {
       if(next.phase==="complete"&&next.run?.run_id!==completed.current){
         completed.current=next.run?.run_id||"";void refreshReport();onUpdatedRef.current?.();
       }
+      if(next.mers?.phase==="complete"&&next.mers.run?.run_id&&next.mers.run.run_id!==mersCompleted.current){
+        mersCompleted.current=next.mers.run.run_id;void refreshReport();onUpdatedRef.current?.();
+      }
     }catch{setReachable(false);}finally{setChecking(false);}
   },[refreshReport]);
   useEffect(()=>{
@@ -92,14 +98,17 @@ export function Mcdo({onUpdated}:{onUpdated?:()=>void}) {
     void poll();void refreshReport();const timer=setInterval(poll,3000);
     return()=>{mounted=false;clearInterval(timer);};
   },[check,refreshReport]);
-  async function command(action:"start"|"resume"|"pause"|"sync"|"inventory"){
-    setSending(true);setError("");
+  async function command(action:"start"|"resume"|"pause"|"sync"|"inventory"|"mers"|"mers-cancel"){
+    const isMers=action==="mers"||action==="mers-cancel";
+    const setPending=isMers?setMersSending:setSending;
+    const setCommandError=isMers?setMersError:setError;
+    setPending(true);setCommandError("");
     try{
       const response=await fetch(`${LOCAL}/${action}`,{method:"POST",headers:{"Content-Type":"application/json"},body:"{}",signal:AbortSignal.timeout(15000)});
       const result=await response.json();if(!response.ok)throw new Error(result.error||"Unable to start this operation.");
       setStatus(result);setReachable(true);
-    }catch(e){setError(e instanceof Error?e.message:"Could not reach the desktop updater. Reconnect and check saved progress before trying again.");void check();}
-    finally{setSending(false);}
+    }catch(e){setCommandError(e instanceof Error?e.message:"Could not reach the desktop updater. Reconnect and check saved progress before trying again.");void check();}
+    finally{setPending(false);}
   }
   async function downloadOfficeSetup(){
     setDownloading(true);setDownloadMessage("Preparing your ready-to-use office installer…");
@@ -119,7 +128,9 @@ export function Mcdo({onUpdated}:{onUpdated?:()=>void}) {
   const failed=["error","interrupted"].includes(status?.phase||"");
   const resume=Boolean(run&&(paused||(failed&&(status?.adaptive_retry||run.state!=="awaiting_ireps"))));
   const actionLabel=paused?"Resume MCDO update":busy?status?.phase==="login"?"Waiting for IREPS sign-in…":"Update in progress…":failed?"Retry MCDO update":"Run MCDO update";
-  const ready=reachable&&status?.configured&&!sending;
+  const mers=status?.mers;
+  const mersApplying=mers?.busy&&mers.phase==="applying";
+  const ready=reachable&&status?.configured&&!sending&&!mersApplying;
   const oracleOnly=run?.mode==="sheets_to_oracle";
   const steps=[
     {label:"Read IREPS payments and contract status",done:Boolean(run?.result?.earnings_verified)||["validating","applying","complete"].includes(status?.phase||""),active:["login","collecting","validating"].includes(status?.phase||""),skip:oracleOnly},
@@ -151,6 +162,17 @@ export function Mcdo({onUpdated}:{onUpdated?:()=>void}) {
       {reachable&&status&&<UpdateProgress status={status}/>}
       {reachable&&status?.message&&<p role="status" aria-live="polite" className="mt-4 text-sm leading-relaxed text-ink">{status.message}</p>}
       {(error||status?.error)&&<p role="alert" className="mt-4 rounded-lg border border-red-300 p-3 text-sm text-red-700">{error||status?.error}</p>}
+      <section className="mt-4 border-t border-line pt-4" aria-labelledby="mers-update-heading">
+        <h3 id="mers-update-heading" className="text-sm font-bold text-ink">MERS receipts</h3>
+        <div className="mt-3 flex flex-wrap gap-3">
+          <Button variant="secondary" onClick={()=>command("mers")} disabled={!reachable||!status?.configured||!mers||mersSending||mers.busy}>
+            <ReceiptText size={16}/>{mers?.busy?"MERS in progress…":mers?.phase==="error"||mers?.phase==="interrupted"?"Retry MERS":"Run MERS update"}
+          </Button>
+          {mers?.busy&&!mersApplying&&<Button variant="secondary" disabled={mersSending} onClick={()=>command("mers-cancel")}>Cancel MERS</Button>}
+        </div>
+        <p className="mt-2 text-xs text-muted" role="status">{reachable&&!mers?"Update SBC NAV Updater to run MERS separately.":mers?.message||"Opens MERS in Chrome for Railway Authority sign-in when needed."}</p>
+        {(mersError||mers?.error)&&<p role="alert" className="mt-2 text-sm text-red-700">{mersError||mers?.error}</p>}
+      </section>
       {run&&<details className="mt-4 border-t border-line pt-3"><summary className="focus-ring cursor-pointer text-sm font-semibold text-ink">Update details</summary>
       {run&&<>
         <ol aria-label="Update progress" className="mt-4 grid gap-2">{steps.map(s=><li key={s.label} className="flex flex-wrap justify-between gap-x-4 gap-y-1 rounded-lg border border-line p-3 text-sm"><span className="font-semibold">{s.label}</span><span className="flex items-center gap-1.5 text-muted">{s.skip?"Skipped":s.done?<><CheckCircle2 size={15}/>Verified</>:s.active?"In progress":paused?"Paused":"Waiting"}</span></li>)}</ol>
@@ -169,7 +191,7 @@ export function Mcdo({onUpdated}:{onUpdated?:()=>void}) {
       </details>
       {reportError&&<p role="alert" className="mt-3 text-sm text-red-700">{reportError}</p>}
     </McdoWorkspace>
-    <McdoMonthly refreshKey={status?.phase==="complete"?status.run?.run_id:undefined}/>
+    <McdoMonthly refreshKey={[status?.phase==="complete"?status.run?.run_id:"",mers?.phase==="complete"?mers.run?.run_id:""].join(":")}/>
     </div>
     <div className="grid items-start gap-4 lg:grid-cols-2">
     <details className={detailsClass}><summary className={accessoryHeading}><McdoIcon icon={CalendarClock} accent="teal" compact/>Payments and contract expiry<ChevronDown aria-hidden="true" size={16} className="ml-auto shrink-0 text-muted group-open:rotate-180"/></summary><div className="border-t border-line p-3 sm:p-4"><McdoDeadlines data={summary?.deadlines}/></div></details>

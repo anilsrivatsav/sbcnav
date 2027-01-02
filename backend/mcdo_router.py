@@ -28,7 +28,7 @@ router = APIRouter(prefix='/api/mcdo', tags=['MCDO'])
 def workflow_readiness():
     with SessionLocal() as session:
         session.execute(select(ContractRegistryContract.ireps_checked_at).limit(1)).first()
-    return envelope({'full_contract_reconciliation': True, 'incremental_updates': True, 'monthly_workbook': True})
+    return envelope({'full_contract_reconciliation': True, 'incremental_updates': True, 'monthly_workbook': True, 'separate_mers_update': True})
 
 @router.post('/session',dependencies=[Depends(administrator)])
 def start_session():
@@ -99,7 +99,7 @@ def latest_completed_ireps(session):
             payload['end'].as_string(), payload['mode'].as_string(),
             payload['plan']['summary']['new_invoices']
         ).where(McdoSyncRun.run_id == run_id)).one()
-        if end and mode != 'sheets_to_oracle':
+        if end and mode in (None, 'ireps'):
             return {'through': end, 'verified_at': updated_at.isoformat(), 'new_invoices': invoices}
     return None
 
@@ -121,11 +121,22 @@ def mcdo(year: str | None=Query(None,pattern=r'^20\d{2}-\d{2}$')):
 class BeginRun(BaseModel):
     model_config = ConfigDict(extra='forbid')
     scan_mode: Literal['incremental', 'full'] = 'incremental'
+    mode: Literal['ireps', 'mers'] = 'ireps'
 
 
 @router.post('/runs',dependencies=[Depends(administrator)])
 def begin_run(options: BeginRun = Body(default=BeginRun())):
     sheets=Sheets()
+    if options.mode == 'mers':
+        asof = today()
+        row = McdoSyncRun(run_id=str(uuid4()), state='awaiting_ireps', payload={
+            'mode': 'mers', 'end': asof.strftime('%d/%m/%Y'),
+            'before': {'earnings': sheets.read('earnings')},
+        }, result={})
+        with SessionLocal.begin() as session:
+            session.add(row)
+            session.flush()
+            return envelope({**public_run(row), 'connector': {'end': row.payload['end']}})
     before={name:sheets.read(name) for name in SOURCES}
     latest=latest_recorded_date(before['earnings']['grid'])
     if latest>today():raise HTTPException(422,'Latest invoice is future-dated; review Main Sheet before syncing.')
@@ -158,7 +169,7 @@ def runs():
                        m.pause_requested, m.plan IS NOT NULL AS evidence_verified
                 FROM recent r
                 CROSS JOIN LATERAL json_to_record(
-                    CASE WHEN r.state = 'awaiting_ireps' THEN '{}'::json ELSE r.payload END
+                    CASE WHEN r.state = 'awaiting_ireps' THEN json_build_object('mode',r.payload->>'mode') ELSE r.payload END
                 ) AS m(mode text, plan json, warnings json, overdue json, pause_requested boolean)
                 ORDER BY r.created_at DESC, r.run_id DESC
             """)).mappings()
@@ -180,6 +191,10 @@ def get_run(run_id:str):
     with SessionLocal() as session:return envelope(public_run(find_run(session,run_id)))
 
 def evidence_plan(payload, evidence):
+    if payload.get('mode') == 'mers':
+        from mcdo.mers import reconcile
+        plan = {'earnings': [], 'formats': [], 'status': [], 'summary': {'earnings_amount': 0}}
+        return reconcile(plan, payload['before']['earnings']['grid'], evidence.get('mers'), payload['end'])
     # The connector sends business evidence only. No session cookies, passwords or PINs.
     if set(evidence.get('completed_categories',[]))!=set(CATEGORIES):
         raise ValueError('IREPS category scan is incomplete; no spreadsheet writes were planned.')
@@ -274,7 +289,7 @@ async def submit_evidence(run_id:str,request:Request):
         row=find_run(session,run_id,True)
         if row.state!='awaiting_ireps':raise HTTPException(409,'This run is no longer awaiting IREPS evidence.')
         if evidence.get('run_id')!=run_id:raise HTTPException(422,'IREPS evidence belongs to a different update run.')
-        lifecycle_evidence = evidence.get('contract_reconciliation')
+        lifecycle_evidence = evidence.get('contract_reconciliation') if row.payload.get('mode') != 'mers' else None
         try:
             if lifecycle_evidence is not None:
                 from contract_lifecycle import validate_evidence
@@ -303,8 +318,7 @@ def import_sources(snapshots):
     contracts=parse_eauction_workbook(master)
     if not contracts or not parsed['rows']:raise RuntimeError('Source exports are empty; import refused.')
     result=import_eauction_workbook(master,source_file='Google Sheets: Master E Auction')
-    with SessionLocal.begin() as session:
-        ledger=apply_import(session,parsed,'Google Sheets: Earnings Master / Main Sheet')
+    earnings_result=import_earnings(parsed)
     with SessionLocal() as session:
         registry={r.contract_number:r for r in session.execute(select(ContractRegistryContract).where(ContractRegistryContract.source_system=='e_auction')).scalars()}
         for source in contracts:
@@ -318,10 +332,19 @@ def import_sources(snapshots):
                 a,b=getattr(live,field),source[field]
                 if (a is None)!=(b is None) or (a is not None and abs(float(a)-float(b))>=0.01):
                     raise RuntimeError('Oracle contract amount verification failed; resume the saved run.')
-        persisted,metadata=read_ledger(session)
+    return {'contracts':result, **earnings_result}
+
+
+def import_earnings(parsed):
+    if not parsed['rows']:
+        raise RuntimeError('Earnings export is empty; import refused.')
+    with SessionLocal.begin() as session:
+        ledger=apply_import(session,parsed,'Google Sheets: Earnings Master / Main Sheet')
+    with SessionLocal() as session:
+        persisted,_=read_ledger(session)
     if len(persisted)!=len(parsed['rows']):raise RuntimeError('Oracle earnings row count did not verify.')
     _invalidate_cache()
-    return {'contracts':result,'earnings':ledger,'earnings_rows':len(parsed['rows'])}
+    return {'earnings':ledger,'earnings_rows':len(parsed['rows'])}
 
 def apply_worker(run_id,only_database=False):
     # One source writer across gunicorn processes; connection-scoped advisory lock.
@@ -333,18 +356,20 @@ def apply_worker(run_id,only_database=False):
                 if not locked:raise RuntimeError('Another MCDO update is running; resume after it finishes.')
             with SessionLocal() as session:
                 row=find_run(session,run_id);payload=row.payload;result=dict(row.result)
-            first_stage=5 if only_database or result.get('master_verified') else 4 if result.get('earnings_verified') else 3
+            mers_only=payload.get('mode')=='mers'
+            sources=('earnings',) if mers_only else SOURCES
+            first_stage=5 if only_database or result.get('master_verified') or (mers_only and result.get('earnings_verified')) else 4 if result.get('earnings_verified') else 3
             if stop_at_checkpoint(run_id,first_stage,result):return
             result['active_stage']=first_stage
             checkpoint(run_id,'applying',result)
             sheets=Sheets()
             if not only_database:
-                if payload['end']!=today().strftime('%d/%m/%Y'):raise RuntimeError('This IREPS preview is from an earlier day. Start a fresh check.')
-                # Check BOTH workbooks before the first write. A manual edit cannot be overwritten.
-                current={name:sheets.read(name) for name in SOURCES}
-                for name in SOURCES:
+                if payload['end']!=today().strftime('%d/%m/%Y'):raise RuntimeError('This preview is from an earlier day. Start a fresh check.')
+                # Check each target workbook before the first write.
+                current={name:sheets.read(name) for name in sources}
+                for name in sources:
                     compatible(payload['before'][name]['grid'],current[name]['grid'],payload['plan'][name],SOURCES[name]['columns'])
-                for name in SOURCES:
+                for name in sources:
                     stage=3 if name=='earnings' else 4
                     if result.get(name+'_verified'):continue
                     if stop_at_checkpoint(run_id,stage,result):return
@@ -353,24 +378,29 @@ def apply_worker(run_id,only_database=False):
                     current[name]=sheets.read(name)
                     compatible(payload['before'][name]['grid'],current[name]['grid'],payload['plan'][name],SOURCES[name]['columns'])
                     todo=pending(payload['plan'][name],current[name]['grid'])
-                    sheets.patches(name,current[name],todo,payload['plan']['formats'],payload['plan']['status'])
+                    status_plan=None if mers_only else payload['plan']['status']
+                    sheets.patches(name,current[name],todo,payload['plan']['formats'],status_plan)
                     verified=sheets.read(name)
                     compatible(payload['before'][name]['grid'],verified['grid'],payload['plan'][name],SOURCES[name]['columns'])
                     if pending(payload['plan'][name],verified['grid']):raise RuntimeError(name+' sheet values did not verify. Resume this saved run.')
-                    status=sheets.read(name,'IREPS Status Sync',10)
-                    if pending([(1,1,payload['plan']['status'])],status['grid']):raise RuntimeError(name+' IREPS status report did not verify.')
+                    if status_plan is not None:
+                        status=sheets.read(name,'IREPS Status Sync',10)
+                        if pending([(1,1,status_plan)],status['grid']):raise RuntimeError(name+' IREPS status report did not verify.')
                     result[name+'_verified']=True
                     checkpoint(run_id,'applying',result)
             if stop_at_checkpoint(run_id,5,result):return
             result['active_stage']=5
             checkpoint(run_id,'applying',result)
-            snapshots={name:sheets.read(name) for name in SOURCES}
+            snapshots={name:sheets.read(name) for name in sources}
             if not only_database:
-                for name in SOURCES:
+                for name in sources:
                     compatible(payload['before'][name]['grid'],snapshots[name]['grid'],payload['plan'][name],SOURCES[name]['columns'])
                     if pending(payload['plan'][name],snapshots[name]['grid']):raise RuntimeError('A sheet changed before DB import; review the saved run.')
             if stop_at_checkpoint(run_id,5,result):return
-            result['database']=import_sources(snapshots)
+            if mers_only:
+                result['database']=import_earnings(parse_workbook(computed_workbook('earnings',snapshots['earnings'])))
+            else:
+                result['database']=import_sources(snapshots)
             with SessionLocal.begin() as session:
                 from mcdo_monthly_router import refresh_closed_month
                 if payload.get('contract_reconciliation'):
@@ -410,13 +440,13 @@ def apply(run_id:str,tasks:BackgroundTasks,control:dict=Body(default={})):
         row=find_run(session,run_id,True)
         if row.state not in ('preview_ready','needs_review','paused'):raise HTTPException(409,'Only a verified preview, paused or interrupted run can be applied.')
         only_database=row.payload.get('mode')=='sheets_to_oracle'
-        if not only_database and 'plan' not in row.payload:raise HTTPException(409,'A validated IREPS preview is required.')
+        if not only_database and 'plan' not in row.payload:raise HTTPException(409,'A validated preview is required.')
         stage=control.get('through_stage',5)
         if type(stage) is not int or stage not in (3,4,5):raise HTTPException(422,'Choose step 3, 4 or 5.')
         if only_database and stage!=5:raise HTTPException(409,'Existing sheets import starts at Oracle step 5.')
         if 'through_stage' in control and not only_database:
             if stage>=4 and not row.result.get('earnings_verified'):raise HTTPException(409,'Complete earnings step 3 first.')
-            if stage==5 and not row.result.get('master_verified'):raise HTTPException(409,'Complete Master step 4 first.')
+            if stage==5 and row.payload.get('mode')!='mers' and not row.result.get('master_verified'):raise HTTPException(409,'Complete Master step 4 first.')
         row.payload={**row.payload,'through_stage':stage,'pause_requested':False}
         row.state='applying';row.error=None
         row.updated_at=datetime.now(timezone.utc)
